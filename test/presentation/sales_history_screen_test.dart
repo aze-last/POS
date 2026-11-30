@@ -577,5 +577,43 @@ void main() {
         await cleanUpWidget(tester);
       },
     );
+
+    testWidgets(
+      'sale detail sheet opens receipt dialog with Print and Save Photo for non-voided sale',
+      (tester) async {
+        final now = DateTime.now();
+        final saleResult = await saleRepo.completeSale(
+          lines: [
+            SaleLineInput(
+              productId: 1,
+              productName: 'Cardava',
+              weight: Weight.fromGrams(1000),
+              pricePerKgCentavos: 3000,
+              capitalPerKgCentavos: 2000,
+            ),
+          ],
+          chargedCentavos: 3000,
+          paidCentavos: 5000,
+          createdAt: now,
+        );
+
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Sale #${saleResult.sale.id}'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Print / Save Receipt'), findsOneWidget);
+        await tester.ensureVisible(find.text('Print / Save Receipt'));
+        await tester.tap(find.text('Print / Save Receipt'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Print'), findsOneWidget);
+        expect(find.text('Save Photo'), findsOneWidget);
+        expect(find.text('Close'), findsOneWidget);
+
+        await cleanUpWidget(tester);
+      },
+    );
   });
 }

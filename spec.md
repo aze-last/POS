@@ -65,11 +65,11 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 
 ### 5.1 Main (POS)
 - Grid of uniform cards, one per active product (prominent product photo with eco fallback placeholder, variety name, current price/kg, and capital/kg), ordered by sort_order. Plain cards, not bento.
-- Tap card opens a bottom sheet: product photo and variety name header, kg field, g field, price/kg field prefilled with product default and editable FOR THIS SALE ONLY (does not change the product), live line value, "Add to cart".
+- Tap card opens a bottom sheet: product photo and variety name header, scale-style weight input, price/kg field prefilled with product default and editable FOR THIS SALE ONLY (does not change the product), live line value, `"Add to Cart"` (adds item and stays on grid for multi-item sales) and `"That's It"` (adds item and jumps directly to checkout/payment).
 - Persistent cart bar: item count + total. Tap opens the cart.
-- Cart: lines (product, kg/g, price/kg, line value) with edit and remove; exact total; editable "Amount to charge" + Round down/up; "Amount paid" field; quick-cash buttons 50, 100, 200, 500, 1000 plus manual typing; live Change = paid - charged.
+- Cart: lines (product, kg/g, price/kg, line value) with edit and remove; exact total; editable "Amount to charge" + Round down/up; "Amount paid" field; quick-cash buttons 50, 100, 200, 500, 1000 plus manual typing; live Change = paid - charged; optional `"Receipt (for big stores)"` toggle (default OFF).
 - "Complete sale" disabled if paid < charged. Empty cart cannot be completed.
-- On complete: save in one transaction, show receipt-style summary (exact total, discount, charged, paid, change), clear cart.
+- On complete: save in one transaction, clear cart. If `"Receipt (for big stores)"` is OFF (default), return immediately to POS with a non-blocking confirmation SnackBar (showing change due and a `"Receipt"` button). If ON (or tapped via the SnackBar / Sales History), show receipt-style summary (exact total, discount, charged, paid, change) with `"Print"` (Android native `PrintManager` live print preview / thermal or system printer, offline) and `"Save Photo"` (captures receipt as a PNG photo saved to `Pictures/Banana POS`).
 - Cart survives app backgrounding (persist draft cart locally).
 
 ### 5.2 Products (full CRUD)
@@ -84,7 +84,7 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 ### 5.3 Sales history
 - Grouped by day, expandable to lines. Date filter.
 - Per sale: exact total, charged, discount, paid, change, profit.
-- In Sales History, every non-voided sale gets an "Edit" action (next to Void).
+- In Sales History, every non-voided sale gets an "Edit" action (next to Void), and sale details include a "Receipt" action to view, live-print, or save the receipt as a photo.
 - Edit opens the same cart/payment UI used for new sales, prefilled with the sale's lines, charged amount, and paid amount. REUSE existing bottom sheet, cart widgets, and domain functions. Do not write a second copy of any money math.
 - Editable: add a line, remove a line, change product, kg/g, price per kg on a line, "Amount to charge" (with Round down/Round up), "Amount paid".
 - Not editable: original `created_at`, sale id. A sale must keep at least one line (to remove everything, use Void; removing the last line is blocked).
@@ -241,7 +241,12 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - Edit then edit again: two `sale_edits` rows chained correctly with chronological `edited_at`.
   - Transaction rollback: simulate a failure mid-save, verify nothing changes.
   - Voided sale cannot be edited. Edited sale can still be voided.
-  - Backup round-trip retains `sale_edits` and schema version 2; backward compatibility verified for version 1 backups.
+- Backup round-trip retains `sale_edits` and schema version 2; backward compatibility verified for version 1 backups.
+- **Quick Checkout & Receipt Export Tests**:
+  - Picking a product shows both `"Add to Cart"` and `"That's It"`; tapping `"That's It"` adds the item and opens `CartSheet` directly, while `"Add to Cart"` keeps the user on the product grid.
+  - Editing an existing line only shows `"Update Line"` (no `"That's It"`).
+  - `ReceiptDialog` renders `"Print"` and `"Save Photo"` actions, captures valid PNG bytes from the receipt boundary, and invokes the `ReceiptExportService` platform channel / shows inline status feedback.
+  - Default checkout (receipt toggle OFF) completes without blocking modal, shows confirmation SnackBar with change and `"Receipt"` button; toggling `"Receipt (for big stores)"` ON opens `ReceiptDialog` automatically on completion.
 
 ## 10. Reviewer checklist
 

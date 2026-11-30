@@ -8,6 +8,7 @@ import '../../../domain/services/pricing_calculator.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/sale_providers.dart';
 import '../../theme/app_theme.dart';
+import '../pos/receipt_dialog.dart';
 import 'edit_sale_dialog.dart';
 import 'sale_edit_history_dialog.dart';
 import 'void_confirmation_dialog.dart';
@@ -445,6 +446,31 @@ class SaleDetailSheet extends ConsumerWidget {
                     if (voided && context.mounted) {
                       Navigator.of(context).pop();
                     }
+                  },
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text(
+                    'Print / Save Receipt',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: () {
+                    ReceiptDialog.show(
+                      context,
+                      CompletedSaleResult(
+                        sale: sale,
+                        items: items,
+                        discountCentavos: saleWithDetails.discountCentavos,
+                      ),
+                      primaryButtonLabel: 'Close',
+                    );
                   },
                 ),
               ] else

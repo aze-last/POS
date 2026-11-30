@@ -31,13 +31,13 @@ class WeighingBottomSheet extends ConsumerStatefulWidget {
     this.onCustomConfirm,
   });
 
-  static Future<void> show(
+  static Future<bool?> show(
     BuildContext context, {
     required Product product,
     CartLine? lineToEdit,
     void Function(Weight weight, int pricePerKgCentavos)? onCustomConfirm,
   }) {
-    return showModalBottomSheet<void>(
+    return showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -184,7 +184,7 @@ class _WeighingBottomSheetState extends ConsumerState<WeighingBottomSheet> {
     });
   }
 
-  void _confirm() {
+  void _confirm({bool checkoutNow = false}) {
     final grams = _parsedGrams;
     final price = _parsedPriceCentavos;
 
@@ -194,7 +194,7 @@ class _WeighingBottomSheetState extends ConsumerState<WeighingBottomSheet> {
 
     if (widget.onCustomConfirm != null) {
       widget.onCustomConfirm!(weight, price);
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(false);
       return;
     }
 
@@ -214,7 +214,7 @@ class _WeighingBottomSheetState extends ConsumerState<WeighingBottomSheet> {
       notifier.addLine(line);
     }
 
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(checkoutNow);
   }
 
   @override
@@ -430,17 +430,68 @@ class _WeighingBottomSheetState extends ConsumerState<WeighingBottomSheet> {
             ),
             const SizedBox(height: 16),
 
-            // Confirm Button (54dp height)
-            ElevatedButton(
-              onPressed: isValid ? _confirm : null,
-              child: Text(
-                isEditing ? 'Update Line' : 'Add to Cart',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+            // Action Buttons (54dp height for one-handed stall ergonomics)
+            if (isEditing || widget.onCustomConfirm != null)
+              ElevatedButton(
+                onPressed: isValid ? () => _confirm() : null,
+                child: Text(
+                  isEditing ? 'Update Line' : 'Add to Cart',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(54),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.add_shopping_cart, size: 20),
+                      label: const Text(
+                        'Add to Cart',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onPressed: isValid
+                          ? () => _confirm(checkoutNow: false)
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.accentGreen,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(54),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.check_circle_outline, size: 20),
+                      label: const Text(
+                        "That's It",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onPressed: isValid
+                          ? () => _confirm(checkoutNow: true)
+                          : null,
+                    ),
+                  ),
+                ],
               ),
-            ),
           ],
         ),
       ),

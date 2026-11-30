@@ -347,8 +347,15 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                       ),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () =>
-                            WeighingBottomSheet.show(context, product: product),
+                        onTap: () async {
+                          final checkoutNow = await WeighingBottomSheet.show(
+                            context,
+                            product: product,
+                          );
+                          if (checkoutNow == true && context.mounted) {
+                            await CartSheet.show(context);
+                          }
+                        },
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [

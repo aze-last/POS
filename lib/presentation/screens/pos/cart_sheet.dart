@@ -16,13 +16,43 @@ import 'weighing_bottom_sheet.dart';
 class CartSheet extends ConsumerStatefulWidget {
   const CartSheet({super.key});
 
-  static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const CartSheet(),
-    );
+  static Future<void> show(BuildContext context) async {
+    final outcome =
+        await showModalBottomSheet<
+          ({CompletedSaleResult result, bool showReceipt})
+        >(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (ctx) => const CartSheet(),
+        );
+    if (outcome == null || !context.mounted) return;
+    if (outcome.showReceipt) {
+      await ReceiptDialog.show(context, outcome.result);
+    } else {
+      final result = outcome.result;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            backgroundColor: AppTheme.accentGreen,
+            content: Text(
+              'Sale #${result.sale.id} complete · Change: ${formatMoney(result.sale.changeCentavos)}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            action: SnackBarAction(
+              label: 'Receipt',
+              textColor: Colors.white,
+              onPressed: () {
+                if (context.mounted) {
+                  ReceiptDialog.show(context, result);
+                }
+              },
+            ),
+          ),
+        );
+    }
   }
 
   @override
@@ -33,6 +63,7 @@ class _CartSheetState extends ConsumerState<CartSheet> {
   late final TextEditingController _chargedController;
   late final TextEditingController _paidController;
   bool _isCompleting = false;
+  bool _issueReceipt = false;
 
   @override
   void initState() {
@@ -94,8 +125,7 @@ class _CartSheetState extends ConsumerState<CartSheet> {
       ref.read(syncStateProvider.notifier).triggerAutoSync();
 
       if (mounted) {
-        Navigator.of(context).pop(); // Close cart sheet
-        ReceiptDialog.show(context, result);
+        Navigator.of(context).pop((result: result, showReceipt: _issueReceipt));
       }
     } catch (e) {
       if (mounted) {
@@ -476,7 +506,23 @@ class _CartSheetState extends ConsumerState<CartSheet> {
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 6),
+
+              // Opt-in Receipt toggle (only needed for big stores)
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.receipt_long_outlined, size: 20),
+                title: const Text(
+                  'Receipt (for big stores)',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                value: _issueReceipt,
+                onChanged: _isCompleting
+                    ? null
+                    : (val) => setState(() => _issueReceipt = val),
+              ),
+              const SizedBox(height: 6),
 
               // Complete Sale Action Button
               ElevatedButton(

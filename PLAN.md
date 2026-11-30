@@ -289,6 +289,31 @@
 
 ---
 
+### Phase 9 — POS Quick Checkout ("That's It") & Receipt Print / Save Photo [COMPLETED - GREEN]
+- **Phase Goal**: Streamline single-variety stall checkout with a direct `"That's It"` action in the weighing sheet (while keeping `"Add to Cart"` as an option), and add offline receipt live printing (`PrintManager`) and photo saving (`MediaStore` PNG) on checkout and from Sales History.
+
+#### T9.1: Quick Checkout ("That's It") in Weighing Sheet & POS Screen [DONE]
+- **Surface**: `lib/presentation/screens/pos/weighing_bottom_sheet.dart`, `lib/presentation/screens/pos/pos_screen.dart`, `test/presentation/pos_screen_test.dart`
+- **Test (RED first)**: Verify `"That's It"` appears alongside `"Add to Cart"` when adding from POS, adds the weighed line, and opens `CartSheet` directly; verify `"Add to Cart"` adds without opening `CartSheet`; verify editing a line does not show `"That's It"`.
+- **Gate**: Widget tests pass; existing POS tests remain green. Passed.
+
+#### T9.2: Receipt Export Service & Android Native Print / Save Photo Channel [DONE]
+- **Surface**: `lib/data/services/receipt_export_service.dart`, `android/app/src/main/kotlin/com/banana/pos/MainActivity.kt`, `test/data/receipt_export_service_test.dart`
+- **Test (RED first)**: Verify MethodChannel calls (`printReceipt`, `saveReceiptPhoto`), filename sanitization/formatting, PNG byte validation, and PlatformException/MissingPluginException handling.
+- **Gate**: Service unit tests pass; Android native PrintManager + MediaStore handlers compile cleanly. Passed.
+
+#### T9.3: Receipt Dialog Print / Save Photo UI & Sales History Receipt Action [DONE]
+- **Surface**: `lib/presentation/screens/pos/receipt_dialog.dart`, `lib/presentation/screens/sales/sale_detail_sheet.dart`, `test/presentation/pos_screen_test.dart`, `test/presentation/sales_history_screen_test.dart`
+- **Test (RED first)**: Verify `ReceiptDialog` renders `"Print"` and `"Save Photo"` buttons, captures receipt PNG bytes via `RepaintBoundary`, displays inline feedback on success/error, and can be opened from `SaleDetailSheet`.
+- **Gate**: Widget tests pass; `dart format .`, `flutter analyze`, `flutter test`, and `.agents/team/diff-scan.ps1` all GREEN. Passed.
+
+#### T9.4: Opt-In Receipt Toggle on Checkout (Big Stores Only) [DONE]
+- **Surface**: `lib/presentation/screens/pos/cart_sheet.dart`, `test/presentation/pos_screen_test.dart`
+- **Test (RED first)**: Verify `"Receipt (for big stores)"` toggle defaults to OFF; completing a sale with it OFF returns directly to `PosScreen` with a change SnackBar and `"Receipt"` shortcut; toggling it ON opens `ReceiptDialog` immediately on completion.
+- **Gate**: Widget tests pass; `diff-scan.ps1` and full `flutter test` GREEN. Passed.
+
+---
+
 ## 3. Edge Cases & Safety
 1. **Fractional Centavo Rounding**: Round half-up applied strictly once per line.
 2. **Discount Allocation**: Largest-remainder distribution guarantees sum of line discounts equals total discount with zero lost centavos.

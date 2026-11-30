@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos/data/database/app_database.dart';
@@ -100,7 +101,8 @@ void main() {
         expect(find.text('CHANGE DUE:'), findsOneWidget);
         expect(find.text('P20.00'), findsOneWidget);
 
-        // 4. Tap "Complete Sale"
+        // 4. Receipt toggle defaults to OFF; tap "Complete Sale"
+        expect(find.text('Receipt (for big stores)'), findsOneWidget);
         final completeBtn = find.widgetWithText(
           ElevatedButton,
           'Complete Sale',
@@ -108,7 +110,16 @@ void main() {
         await tester.tap(completeBtn);
         await tester.pumpAndSettle();
 
-        // 5. Verify ReceiptDialog appeared
+        // 5. No blocking modal by default; returns to POS with SnackBar + Receipt shortcut
+        expect(find.text('Sale Complete'), findsNothing);
+        expect(find.text('1 item'), findsNothing);
+        expect(find.textContaining('Change: P20.00'), findsOneWidget);
+        expect(find.text('Receipt'), findsOneWidget);
+
+        // Optional: tap Receipt in SnackBar to open ReceiptDialog
+        await tester.tap(find.text('Receipt'));
+        await tester.pumpAndSettle();
+
         expect(find.text('Sale Complete'), findsOneWidget);
         expect(find.text('CHANGE DUE'), findsOneWidget);
         expect(find.text('Done · New Sale'), findsOneWidget);
@@ -116,9 +127,6 @@ void main() {
         // Close receipt
         await tester.tap(find.text('Done · New Sale'));
         await tester.pumpAndSettle();
-
-        // Cart bar should now be gone because cart is empty
-        expect(find.text('1 item'), findsNothing);
 
         await cleanUpWidget(tester);
       },
@@ -216,5 +224,130 @@ void main() {
 
       await cleanUpWidget(tester);
     });
+
+    testWidgets(
+      "picking a product offers Add to Cart and That's It; That's It opens checkout directly",
+      (tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Cardava'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Add to Cart'), findsOneWidget);
+        expect(find.text("That's It"), findsOneWidget);
+
+        await tester.ensureVisible(find.text("That's It"));
+        await tester.tap(find.text("That's It"));
+        await tester.pumpAndSettle();
+
+        // CartSheet should open immediately with the weighed item
+        expect(find.text('Current Cart (1)'), findsOneWidget);
+        expect(find.text('Exact Total:'), findsOneWidget);
+        expect(find.text('P30.00'), findsWidgets);
+
+        await cleanUpWidget(tester);
+      },
+    );
+
+    testWidgets("editing a cart line shows Update Line without That's It", (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildTestWidget(tester));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Cardava'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add to Cart'));
+      await tester.tap(find.text('Add to Cart'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Total: P30.00'));
+      await tester.pumpAndSettle();
+
+      // Tap line in CartSheet to edit
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ListTile),
+          matching: find.text('Cardava'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Update Line'), findsOneWidget);
+      expect(find.text("That's It"), findsNothing);
+
+      await cleanUpWidget(tester);
+    });
+
+    testWidgets(
+      'checkout receipt dialog renders Print and Save Photo actions and invokes platform channel',
+      (tester) async {
+        const channel = MethodChannel('com.banana.pos/receipt_export');
+        final calls = <MethodCall>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              calls.add(call);
+              if (call.method == 'saveReceiptPhoto') {
+                return 'Pictures/Banana POS/receipt_1.png';
+              }
+              if (call.method == 'printReceipt') {
+                return true;
+              }
+              return null;
+            });
+
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
+
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        // Quick-checkout Cardava via "That's It"
+        await tester.tap(find.text('Cardava'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text("That's It"));
+        await tester.tap(find.text("That's It"));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Exact'));
+        await tester.pumpAndSettle();
+
+        // Opt in to Receipt for big store transaction
+        await tester.ensureVisible(find.text('Receipt (for big stores)'));
+        await tester.tap(find.text('Receipt (for big stores)'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Complete Sale'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Sale Complete'), findsOneWidget);
+        expect(find.text('Print'), findsOneWidget);
+        expect(find.text('Save Photo'), findsOneWidget);
+
+        // Trigger Save Photo
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Save Photo'));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pumpAndSettle();
+
+        expect(calls.any((c) => c.method == 'saveReceiptPhoto'), isTrue);
+        expect(find.textContaining('Pictures/Banana POS'), findsOneWidget);
+
+        // Trigger Print
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Print'));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pumpAndSettle();
+
+        expect(calls.any((c) => c.method == 'printReceipt'), isTrue);
+
+        await cleanUpWidget(tester);
+      },
+    );
   });
 }

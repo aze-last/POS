@@ -1,3 +1,7 @@
+## [v1.0.7] - 2026-11-29
+
+Add 'That's It' quick checkout button, opt-in receipt for big stores, and offline receipt live print and save-to-device photo export
+
 ## [v1.0.6] - 2026-11-19
 
 Release v1.0.6: Add 7-day Weekly Summary and Parents' Balance weekly overview with amount to parents and salary computation
