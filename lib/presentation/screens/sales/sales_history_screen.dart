@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../data/repositories/sale_repository.dart';
 import '../../../domain/models/weight.dart';
+import '../../../domain/services/gains_calculator.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/sale_providers.dart';
 import '../../theme/app_theme.dart';
@@ -81,6 +82,10 @@ class SalesHistoryScreen extends ConsumerWidget {
                   0,
                   (sum, s) => sum + s.sale.chargedCentavos,
                 );
+                final totalCapital = activeSales.fold<int>(
+                  0,
+                  (sum, s) => sum + s.totalCapitalCentavos,
+                );
                 final totalProfit = activeSales.fold<int>(
                   0,
                   (sum, s) => sum + s.profitCentavos,
@@ -92,6 +97,7 @@ class SalesHistoryScreen extends ConsumerWidget {
                     SliverToBoxAdapter(
                       child: _SalesSummaryBanner(
                         totalChargedCentavos: totalCharged,
+                        totalCapitalCentavos: totalCapital,
                         totalProfitCentavos: totalProfit,
                         activeSalesCount: activeSales.length,
                         voidedSalesCount: voidedCount,
@@ -145,6 +151,10 @@ class SalesHistoryScreen extends ConsumerWidget {
         0,
         (sum, s) => sum + s.sale.chargedCentavos,
       );
+      final dayCapital = activeDaySales.fold<int>(
+        0,
+        (sum, s) => sum + s.totalCapitalCentavos,
+      );
       final dayProfit = activeDaySales.fold<int>(
         0,
         (sum, s) => sum + s.profitCentavos,
@@ -156,6 +166,7 @@ class SalesHistoryScreen extends ConsumerWidget {
           child: _DayHeader(
             date: firstSaleDate,
             dayChargedCentavos: dayCharged,
+            dayCapitalCentavos: dayCapital,
             dayProfitCentavos: dayProfit,
             activeCount: activeDaySales.length,
           ),
@@ -259,12 +270,14 @@ class _DateFilterBar extends StatelessWidget {
 /// Financial summary banner for active filter.
 class _SalesSummaryBanner extends StatelessWidget {
   final int totalChargedCentavos;
+  final int totalCapitalCentavos;
   final int totalProfitCentavos;
   final int activeSalesCount;
   final int voidedSalesCount;
 
   const _SalesSummaryBanner({
     required this.totalChargedCentavos,
+    required this.totalCapitalCentavos,
     required this.totalProfitCentavos,
     required this.activeSalesCount,
     required this.voidedSalesCount,
@@ -272,6 +285,12 @@ class _SalesSummaryBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final gainBps = GainsCalculator.computeGainBasisPoints(
+      gainCentavos: totalProfitCentavos,
+      capitalCentavos: totalCapitalCentavos,
+    );
+    final pctText = formatBasisPointsPercent(gainBps, includePlus: true);
+
     return Container(
       margin: const EdgeInsets.all(16),
       padding: const EdgeInsets.all(16),
@@ -289,57 +308,103 @@ class _SalesSummaryBanner extends StatelessWidget {
                   'TOTAL SALES',
                   style: TextStyle(
                     color: Colors.white70,
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.5,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  formatMoney(totalChargedCentavos),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    formatMoney(totalChargedCentavos),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '$activeSalesCount sale${activeSalesCount == 1 ? '' : 's'}'
                   '${voidedSalesCount > 0 ? ' ($voidedSalesCount voided)' : ''}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
                 ),
               ],
             ),
           ),
           Container(height: 48, width: 1, color: Colors.white24),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'GROSS PROFIT',
+                  'CAPITAL',
                   style: TextStyle(
                     color: Colors.white70,
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.5,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  formatMoney(totalProfitCentavos),
-                  style: const TextStyle(
-                    color: AppTheme.accentGreen,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    formatMoney(totalCapitalCentavos),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 2),
                 const Text(
-                  'Snapshotted capital',
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                  'Snapshotted',
+                  style: TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          Container(height: 48, width: 1, color: Colors.white24),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'GAIN VS CAPITAL',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    formatMoney(totalProfitCentavos),
+                    style: TextStyle(
+                      color: totalProfitCentavos >= 0
+                          ? AppTheme.accentGreen
+                          : AppTheme.accentRed,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$pctText vs cap',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
                 ),
               ],
             ),
@@ -350,16 +415,18 @@ class _SalesSummaryBanner extends StatelessWidget {
   }
 }
 
-/// Day group header showing date, day total, and locked status badge.
+/// Day group header showing date, day total, capital, gain, and locked status badge.
 class _DayHeader extends ConsumerWidget {
   final DateTime date;
   final int dayChargedCentavos;
+  final int dayCapitalCentavos;
   final int dayProfitCentavos;
   final int activeCount;
 
   const _DayHeader({
     required this.date,
     required this.dayChargedCentavos,
+    required this.dayCapitalCentavos,
     required this.dayProfitCentavos,
     required this.activeCount,
   });
@@ -423,12 +490,15 @@ class _DayHeader extends ConsumerWidget {
                 ),
             ],
           ),
-          Text(
-            '${formatMoney(dayChargedCentavos)} (${formatMoney(dayProfitCentavos)} profit)',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.textSecondary,
+          Flexible(
+            child: Text(
+              '${formatMoney(dayChargedCentavos)} · Cap ${formatMoney(dayCapitalCentavos)} · ${dayProfitCentavos >= 0 ? '+' : ''}${formatMoney(dayProfitCentavos)} gain',
+              textAlign: TextAlign.end,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textSecondary,
+              ),
             ),
           ),
         ],
@@ -676,6 +746,14 @@ class _SaleCard extends ConsumerWidget {
                         spacing: 6,
                         runSpacing: 2,
                         children: [
+                          Text(
+                            'Cap: ${formatMoney(saleWithDetails.totalCapitalCentavos)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
                           Text(
                             '+${formatMoney(saleWithDetails.profitCentavos)} profit',
                             style: TextStyle(

@@ -97,3 +97,16 @@ int? parsePesoStringToCentavos(String input) {
 
   return pesos * 100 + centavos;
 }
+
+/// Formats integer basis points (`10,000 = 100.0%`) to tenths of a percent
+/// using integer round-half-up arithmetic (zero floating-point).
+String formatBasisPointsPercent(int basisPoints, {bool includePlus = false}) {
+  final absBps = basisPoints.abs();
+  final tenths = (absBps + 5) ~/ 10;
+  final whole = tenths ~/ 10;
+  final frac = tenths % 10;
+
+  if (tenths == 0) return '0.0%';
+  final sign = basisPoints < 0 ? '-' : (includePlus ? '+' : '');
+  return '$sign$whole.$frac%';
+}

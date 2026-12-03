@@ -349,5 +349,35 @@ void main() {
         await cleanUpWidget(tester);
       },
     );
+
+    testWidgets(
+      'renders Today Gain vs Capital quick strip and updates after completing a sale',
+      (tester) async {
+        await tester.pumpWidget(buildTestWidget(tester));
+        await tester.pumpAndSettle();
+
+        expect(find.text("Today's Gain vs Capital"), findsOneWidget);
+
+        // Complete a 1kg Cardava sale (P30.00 @ P20.00/kg capital -> P10.00 gain)
+        await tester.tap(find.text('Cardava'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text("That's It"));
+        await tester.tap(find.text("That's It"));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Exact'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Complete Sale'));
+        await tester.pumpAndSettle();
+
+        // Quick strip updates with Sales P30.00, Capital P20.00, Gain +P10.00 (+50.0%)
+        expect(find.text('Sales: P30.00'), findsOneWidget);
+        expect(find.text('Cap: P20.00'), findsOneWidget);
+        expect(find.text('Gain: +P10.00'), findsOneWidget);
+        expect(find.text('+50.0%'), findsOneWidget);
+
+        await cleanUpWidget(tester);
+      },
+    );
   });
 }

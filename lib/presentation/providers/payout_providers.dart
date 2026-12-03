@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/database/app_database.dart';
 import '../../data/repositories/expense_repository.dart';
 import '../../data/repositories/payout_repository.dart';
+import '../../domain/services/gains_calculator.dart';
 import '../../domain/services/payout_calculator.dart';
 import 'database_provider.dart';
 import 'expense_providers.dart';
@@ -132,6 +133,15 @@ class DailySummaryState {
   /// True if this day was previously marked as paid out, then reopened, and has edited sales.
   bool get showReopenedEditBanner =>
       payout != null && !isLocked && editedSalesCount > 0;
+
+  /// Pure-Dart Gains vs Capital summary for this day.
+  CapitalVsGainSummary get gainsSummary =>
+      GainsCalculator.calculateSoldCapitalVsGain(
+        salesCentavos: totalChargedCentavos,
+        capitalSoldCentavos: capitalSoldCentavos,
+        spoilageCentavos: spoilageCentavos,
+        otherExpensesCentavos: otherExpensesCentavos,
+      );
 }
 
 /// Comprehensive daily summary provider for a specific calendar date.
@@ -295,6 +305,15 @@ class WeeklySummaryState {
     required this.calculation,
     required this.settings,
   });
+
+  /// Pure-Dart Gains vs Capital summary for this week.
+  CapitalVsGainSummary get gainsSummary =>
+      GainsCalculator.calculateSoldCapitalVsGain(
+        salesCentavos: calculation.totalSalesCentavos,
+        capitalSoldCentavos: calculation.totalCapitalSoldCentavos,
+        spoilageCentavos: calculation.totalSpoilageCentavos,
+        otherExpensesCentavos: calculation.totalOtherExpensesCentavos,
+      );
 }
 
 /// Comprehensive weekly summary provider for a 7-day Monday–Sunday week.

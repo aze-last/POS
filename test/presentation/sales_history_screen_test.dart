@@ -87,17 +87,23 @@ void main() {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        // Check summary banner: Total Charged = P80.00, Profit = P32.00 (1200 + 2000 = 3200 centavos)
+        // Check summary banner: Total Charged = P80.00, Capital = P48.00, Gain = P32.00 (+66.7%)
+        expect(find.text('CAPITAL'), findsOneWidget);
+        expect(find.text('GAIN VS CAPITAL'), findsOneWidget);
         expect(find.text('P80.00'), findsOneWidget);
+        expect(find.text('P48.00'), findsOneWidget);
         expect(find.text('P32.00'), findsOneWidget);
+        expect(find.textContaining('+66.7%'), findsOneWidget);
         expect(find.text('2 sales'), findsOneWidget);
 
-        // Day header
+        // Day header shows capital alongside gain
         expect(find.text('Today'), findsWidgets);
+        expect(find.textContaining('Cap P48.00'), findsOneWidget);
 
-        // Sale cards
+        // Sale cards show capital alongside profit/gain
         expect(find.text('Sale #1'), findsOneWidget);
         expect(find.text('Sale #2'), findsOneWidget);
+        expect(find.textContaining('Cap: P18.00'), findsOneWidget);
 
         await cleanUpWidget(tester);
       },

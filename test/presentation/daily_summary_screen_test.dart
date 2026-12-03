@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos/data/database/app_database.dart';
 import 'package:pos/data/repositories/expense_repository.dart';
+import 'package:pos/data/repositories/restock_repository.dart';
 import 'package:pos/data/repositories/sale_repository.dart';
 import 'package:pos/domain/models/weight.dart';
 import 'package:pos/presentation/providers/database_provider.dart';
@@ -88,21 +89,38 @@ void main() {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        // Check KPI cards
-        expect(find.text('TOTAL CHARGED'), findsOneWidget);
+        // Check Gains vs Capital hero card at the top
+        expect(find.text('GAINS VS CAPITAL'), findsOneWidget);
+        expect(find.text('CAPITAL SOLD'), findsOneWidget);
+        expect(find.text('NET GAIN'), findsOneWidget);
         expect(find.text('P60.00'), findsWidgets);
-        expect(find.text('GROSS PROFIT'), findsOneWidget);
+        expect(find.text('P36.00'), findsWidgets);
         expect(find.text('P24.00'), findsWidgets);
+        expect(find.text('-P4.00'), findsWidgets);
+
+        // Restock Capital Recovery card is shown
+        expect(find.text('RESTOCK CAPITAL RECOVERY'), findsOneWidget);
 
         // Volume sold
         expect(find.text('VOLUME SOLD BY VARIETY'), findsOneWidget);
         expect(find.text('Cardava'), findsWidgets);
         expect(find.text('2.000 kg'), findsOneWidget);
 
-        // Payout Section
+        // Parents' Payout & Salary section starts collapsed at the bottom
+        expect(find.text("Parents' Payout & Salary"), findsOneWidget);
+        expect(find.text('Daily Payout Settlement'), findsNothing);
+
+        // Expand collapsed Payout section
+        await tester.scrollUntilVisible(
+          find.text("Parents' Payout & Salary"),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text("Parents' Payout & Salary"));
+        await tester.pumpAndSettle();
+
         expect(find.text('Daily Payout Settlement'), findsOneWidget);
         expect(find.text('RESERVE SHORTFALL'), findsOneWidget);
-        expect(find.text('-P4.00'), findsWidgets);
 
         await cleanUpWidget(tester);
       },
@@ -131,14 +149,22 @@ void main() {
       await tester.pumpWidget(buildTestWidget());
       await tester.pumpAndSettle();
 
-      // Scroll down to Payout section
-      await tester.drag(
-        find.byType(SingleChildScrollView),
-        const Offset(0, -750),
+      // Scroll down to collapsed Parents' Payout & Salary section and expand it
+      await tester.scrollUntilVisible(
+        find.text("Parents' Payout & Salary"),
+        300,
+        scrollable: find.byType(Scrollable).first,
       );
+      await tester.tap(find.text("Parents' Payout & Salary"));
       await tester.pumpAndSettle();
 
-      // Button: Mark as Paid Out & Lock Day
+      // Scroll down to Mark as Paid Out & Lock Day
+      await tester.scrollUntilVisible(
+        find.text('Mark as Paid Out & Lock Day'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+
       final lockButton = find.text('Mark as Paid Out & Lock Day');
       expect(lockButton, findsOneWidget);
 
@@ -244,9 +270,15 @@ void main() {
     );
 
     testWidgets(
-      'switches to Weekly View and displays weekly totals for parents and salary',
+      'switches to Weekly View and displays Gains vs Capital at top with collapsed Payout Summary at bottom',
       (tester) async {
         final now = DateTime.now();
+        final restockRepo = RestockRepository(db);
+
+        await restockRepo.addRestockPurchase(
+          date: now,
+          amountCentavos: 10000, // P100.00 restock
+        );
 
         // Add a sale for today
         await saleRepo.completeSale(
@@ -267,18 +299,36 @@ void main() {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        // Find Weekly Payout segmented button and tap it
-        final weeklySegment = find.text('Weekly Payout');
+        // Find Weekly segmented button and tap it
+        final weeklySegment = find.text('Weekly');
         expect(weeklySegment, findsOneWidget);
         await tester.tap(weeklySegment);
         await tester.pumpAndSettle();
 
-        // Verify Weekly Summary title and highlight KPI cards appear
+        // Verify Weekly Summary title and Gains vs Capital highlight KPI cards appear
         expect(find.text('Weekly Summary'), findsOneWidget);
-        expect(find.text('TOTAL TO PARENTS'), findsOneWidget);
-        expect(find.text('MY TOTAL SALARY'), findsOneWidget);
+        expect(find.text('NET GAIN VS CAPITAL'), findsOneWidget);
+        expect(find.text('WEEKLY SALES'), findsOneWidget);
+        expect(find.text('RESTOCK CAPITAL VS SALES'), findsOneWidget);
         expect(find.text('WEEKLY FINANCIAL CONSOLIDATION'), findsOneWidget);
         expect(find.text('DAY-BY-DAY BREAKDOWN (MON–SUN)'), findsOneWidget);
+
+        // Parents' Payout & Salary Summary starts collapsed
+        expect(find.text("Parents' Payout & Salary Summary"), findsOneWidget);
+        expect(find.text('TOTAL TO PARENTS'), findsNothing);
+        expect(find.text('MY TOTAL SALARY'), findsNothing);
+
+        // Expand collapsed section
+        await tester.scrollUntilVisible(
+          find.text("Parents' Payout & Salary Summary"),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text("Parents' Payout & Salary Summary"));
+        await tester.pumpAndSettle();
+
+        expect(find.text('TOTAL TO PARENTS'), findsOneWidget);
+        expect(find.text('MY TOTAL SALARY'), findsOneWidget);
 
         await cleanUpWidget(tester);
       },

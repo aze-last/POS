@@ -2,7 +2,10 @@ import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos/data/database/app_database.dart';
+import 'package:pos/data/repositories/expense_repository.dart';
 import 'package:pos/data/repositories/restock_repository.dart';
+import 'package:pos/data/repositories/sale_repository.dart';
+import 'package:pos/domain/models/weight.dart';
 
 void main() {
   late AppDatabase db;
@@ -155,6 +158,105 @@ void main() {
       // Now deletion succeeds
       await repository.deleteRestockPurchase(id);
       expect((await repository.getAllRestockPurchases()).isEmpty, isTrue);
+    });
+
+    test('computes all-time and date-range restock recovery summary excluding voided sales', () async {
+      final saleRepo = SaleRepository(db);
+      final expenseRepo = ExpenseRepository(db);
+
+      final day1 = DateTime(2026, 11, 10, 10, 0);
+      final day2 = DateTime(2026, 11, 12, 11, 0);
+
+      // Restock P5,000 on day1, P2,000 on day2
+      await repository.addRestockPurchase(date: day1, amountCentavos: 500000);
+      await repository.addRestockPurchase(date: day2, amountCentavos: 200000);
+
+      // Sale 1 on day1: 2000g @ P30 (P60.00 = 6000), capital P18/kg (3600)
+      await saleRepo.completeSale(
+        lines: [
+          SaleLineInput(
+            productId: 1,
+            productName: 'Cardava',
+            weight: Weight.fromGrams(2000),
+            pricePerKgCentavos: 3000,
+            capitalPerKgCentavos: 1800,
+          ),
+        ],
+        chargedCentavos: 6000,
+        paidCentavos: 6000,
+        createdAt: day1,
+      );
+
+      // Voided sale on day2: must be excluded!
+      final voidedSale = await saleRepo.completeSale(
+        lines: [
+          SaleLineInput(
+            productId: 1,
+            productName: 'Cardava',
+            weight: Weight.fromGrams(5000),
+            pricePerKgCentavos: 3000,
+            capitalPerKgCentavos: 1800,
+          ),
+        ],
+        chargedCentavos: 15000,
+        paidCentavos: 15000,
+        createdAt: day2,
+      );
+      await saleRepo.voidSale(voidedSale.sale.id);
+
+      // Active sale on day2: 10000g @ P60 (P600.00 = 60000), capital P35/kg (35000)
+      await saleRepo.completeSale(
+        lines: [
+          SaleLineInput(
+            productId: 1,
+            productName: 'Cardava',
+            weight: Weight.fromGrams(10000),
+            pricePerKgCentavos: 6000,
+            capitalPerKgCentavos: 3500,
+          ),
+        ],
+        chargedCentavos: 60000,
+        paidCentavos: 60000,
+        createdAt: day2,
+      );
+
+      // Expenses: day1 transport P10.00 (1000), day2 spoilage 1000g @ P20 (2000)
+      await expenseRepo.addGeneralExpense(
+        date: day1,
+        type: 'transport',
+        amountCentavos: 1000,
+      );
+      await expenseRepo.addSpoilageExpense(
+        date: day2,
+        productId: 1,
+        grams: 1000,
+        capitalPerKgCentavos: 2000,
+      );
+
+      // All-time check:
+      // Restock = 700,000; Sales = 66,000; CapitalSold = 38,600; Spoilage = 2,000; Other = 1,000
+      // CashAfterExpenses = 65,000; NetGain = 66,000 - 38,600 - 2,000 - 1,000 = 24,400
+      final allTime = await repository.getRestockRecoverySummary();
+      expect(allTime.restockCapitalCentavos, 700000);
+      expect(allTime.salesCentavos, 66000);
+      expect(allTime.capitalSoldCentavos, 38600);
+      expect(allTime.spoilageCentavos, 2000);
+      expect(allTime.otherExpensesCentavos, 1000);
+      expect(allTime.cashAfterExpensesCentavos, 65000);
+      expect(allTime.netGainCentavos, 24400);
+      expect(allTime.isRecovered, isFalse);
+
+      // Range check (day2 only):
+      final day2Only = await repository.getRestockRecoverySummary(
+        startDate: DateTime(2026, 11, 12),
+        endDate: DateTime(2026, 11, 12),
+      );
+      expect(day2Only.restockCapitalCentavos, 200000);
+      expect(day2Only.salesCentavos, 60000);
+      expect(day2Only.capitalSoldCentavos, 35000);
+      expect(day2Only.spoilageCentavos, 2000);
+      expect(day2Only.otherExpensesCentavos, 0);
+      expect(day2Only.netGainCentavos, 23000);
     });
   });
 }

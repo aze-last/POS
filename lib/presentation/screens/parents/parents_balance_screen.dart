@@ -6,6 +6,7 @@ import '../../../domain/utils/formatters.dart';
 import '../../providers/payout_providers.dart';
 import '../../providers/restock_providers.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/capital_vs_gain_cards.dart';
 import '../summary/daily_summary_screen.dart';
 
 /// Screen managing produce restock funding and running repayment balance to parents.
@@ -16,11 +17,27 @@ class ParentsBalanceScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ledgerAsync = ref.watch(parentsBalanceLedgerProvider);
     final purchasesAsync = ref.watch(restockPurchasesProvider);
+    final recoveryAsync = ref.watch(allTimeRestockRecoveryProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text("Parents' Balance Ledger")),
       body: CustomScrollView(
         slivers: [
+          // Top Restock Capital vs Sales / Gain Recovery Card
+          SliverToBoxAdapter(
+            child: recoveryAsync.when(
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
+              data: (recovery) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: RestockRecoveryCard(
+                  recovery: recovery,
+                  periodSubtitle: 'All-time restock vs cash in',
+                ),
+              ),
+            ),
+          ),
+
           // Running Balance Summary Card
           SliverToBoxAdapter(
             child: ledgerAsync.when(
@@ -416,15 +433,20 @@ class _WeeklyOverviewCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    final weeklyAsync = ref.watch(weeklySummaryStateProvider(now));
+    final today = DateTime(now.year, now.month, now.day);
+    final weeklyAsync = ref.watch(weeklySummaryStateProvider(today));
 
     return weeklyAsync.when(
       loading: () => const SizedBox.shrink(),
       error: (e, _) => const SizedBox.shrink(),
       data: (weekly) {
         final calc = weekly.calculation;
+        final gains = weekly.gainsSummary;
         final startFmt = DateFormat.MMMd().format(weekly.startOfWeek);
         final endFmt = DateFormat.MMMd().format(weekly.endOfWeek);
+        final gainColor = gains.isNetLoss
+            ? AppTheme.accentRed
+            : AppTheme.accentGreen;
 
         return Container(
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -460,11 +482,14 @@ class _WeeklyOverviewCard extends ConsumerWidget {
                     ],
                   ),
                   Text(
-                    '${calc.lockedDaysCount}/7 days locked',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textSecondary,
+                    formatBasisPointsPercent(
+                      gains.netGainBasisPoints,
+                      includePlus: true,
+                    ),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: gainColor,
                     ),
                   ),
                 ],
@@ -477,7 +502,7 @@ class _WeeklyOverviewCard extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'AMOUNT TO PARENTS',
+                          'CAPITAL SOLD THIS WEEK',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -486,7 +511,7 @@ class _WeeklyOverviewCard extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          formatMoney(calc.totalToParentsCentavos),
+                          formatMoney(calc.totalCapitalSoldCentavos),
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
@@ -501,7 +526,7 @@ class _WeeklyOverviewCard extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'YOUR SALARY THIS WEEK',
+                          'NET GAIN THIS WEEK',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -510,17 +535,25 @@ class _WeeklyOverviewCard extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          formatMoney(calc.totalSalaryCentavos),
-                          style: const TextStyle(
+                          formatMoney(calc.totalNetProfitCentavos),
+                          style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
-                            color: AppTheme.accentGreen,
+                            color: gainColor,
                           ),
                         ),
                       ],
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'To Parents: ${formatMoney(calc.totalToParentsCentavos)} · Salary: ${formatMoney(calc.totalSalaryCentavos)} (${calc.lockedDaysCount}/7 locked)',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.textSecondary,
+                ),
               ),
               const SizedBox(height: 12),
               InkWell(

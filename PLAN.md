@@ -314,6 +314,31 @@
 
 ---
 
+### Phase 10 — Gains vs Capital Primary Tracking & Restock Capital Recovery [COMPLETED - GREEN]
+- **Phase Goal**: Refocus the stall workflow around **Gains vs Capital** (both Sold Capital vs Gain and Restock Capital vs Sales/Gain Recovery), demote/collapse Parents' Payout & Salary sections at the bottom, and add quick daily Gain vs Capital summaries to POS and Sales History.
+
+#### T10.1: Domain `GainsCalculator` & `formatBasisPointsPercent` (Pure Dart, Integer Only) [DONE]
+- **Surface**: `lib/domain/services/gains_calculator.dart`, `lib/domain/utils/formatters.dart`, `test/domain/gains_calculator_test.dart`, `test/domain/money_test.dart`
+- **Test (RED first)**: Pure Dart unit tests for `computeGainBasisPoints` (zero capital, positive gain, negative loss, half-up rounding), `CapitalVsGainSummary`, `RestockRecoverySummary` (unrecovered, exact break-even, surplus), and `formatBasisPointsPercent`.
+- **Gate**: Zero Flutter imports in `lib/domain/`, zero `double`/`float`, all domain unit tests GREEN. Passed.
+
+#### T10.2: Restock Capital Recovery Repository Query & Riverpod Providers [DONE]
+- **Surface**: `lib/data/repositories/restock_repository.dart`, `lib/presentation/providers/restock_providers.dart`, `lib/presentation/providers/payout_providers.dart`, `test/data/restock_repository_test.dart`
+- **Test (RED first)**: Repository & provider tests verifying all-time and date-range Restock Capital vs Sales, Other Expenses, Spoilage, and Sold Capital totals (excluding voided sales) reactively compute `RestockRecoverySummary`.
+- **Gate**: Data tests GREEN, reactive streams update on sale/expense/restock changes. Passed.
+
+#### T10.3: Daily & Weekly Summary — Gains vs Capital Hero & Collapsed Salary/Payout [DONE]
+- **Surface**: `lib/presentation/widgets/capital_vs_gain_cards.dart`, `lib/presentation/screens/summary/daily_summary_screen.dart`, `lib/presentation/screens/summary/weekly_summary_view.dart`, `test/presentation/daily_summary_screen_test.dart`
+- **Test (RED first)**: Update & expand widget tests verifying Daily/Weekly segmented labels, Gains vs Capital hero card at top, Restock Recovery card, Day-by-Day Capital & Net Gain rows, and Parents' Payout & Salary sections collapsed by default at the bottom (expanding on tap to lock/reopen).
+- **Gate**: Widget tests GREEN, lock/reopen & reopened-edit warning banner preserved. Passed.
+
+#### T10.4: Parents' Balance, POS Quick Strip & Sales History Capital vs Gain [DONE]
+- **Surface**: `lib/presentation/screens/parents/parents_balance_screen.dart`, `lib/presentation/screens/pos/pos_screen.dart`, `lib/presentation/screens/sales/sales_history_screen.dart`, `test/presentation/parents_balance_screen_test.dart`, `test/presentation/pos_screen_test.dart`, `test/presentation/sales_history_screen_test.dart`
+- **Test (RED first)**: Verify Restock Capital Recovery card and Capital/Gain weekly overview on `ParentsBalanceScreen`, Today's Gain vs Capital quick strip on `PosScreen`, and Sales/Capital/Gain banner + rows on `SalesHistoryScreen`.
+- **Gate**: Full `dart format .`, `flutter analyze`, `flutter test`, and `.agents/team/diff-scan.ps1` GREEN. Passed.
+
+---
+
 ## 3. Edge Cases & Safety
 1. **Fractional Centavo Rounding**: Round half-up applied strictly once per line.
 2. **Discount Allocation**: Largest-remainder distribution guarantees sum of line discounts equals total discount with zero lost centavos.

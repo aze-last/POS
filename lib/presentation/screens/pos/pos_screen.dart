@@ -5,6 +5,7 @@ import '../../../data/services/sync_service.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/backup_providers.dart';
 import '../../providers/cart_provider.dart';
+import '../../providers/payout_providers.dart';
 import '../../providers/product_providers.dart';
 import '../../providers/sync_providers.dart';
 import '../../providers/update_providers.dart';
@@ -287,6 +288,7 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                 ),
               ),
             ),
+          _TodayGainQuickStrip(),
           Expanded(
             child: activeProductsAsync.when(
               data: (products) {
@@ -518,6 +520,125 @@ class _PosScreenState extends ConsumerState<PosScreen> {
               ),
             )
           : null,
+    );
+  }
+}
+
+/// Compact quick strip showing today's Sales, Capital Sold, and Net Gain on POS.
+class _TodayGainQuickStrip extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final summaryAsync = ref.watch(dailySummaryStateProvider(today));
+    final summary = summaryAsync.value;
+    final gains = summary?.gainsSummary;
+    final netGain = gains?.netGainCentavos ?? 0;
+    final gainColor = netGain < 0 ? AppTheme.accentRed : AppTheme.accentGreen;
+    final pctText = gains != null
+        ? formatBasisPointsPercent(gains.netGainBasisPoints, includePlus: true)
+        : '0.0%';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const DailySummaryScreen()),
+            );
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade300),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      "Today's Gain vs Capital",
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Text(
+                          pctText,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            color: gainColor,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Sales: ${formatMoney(summary?.totalChargedCentavos ?? 0)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        'Cap: ${formatMoney(summary?.capitalSoldCentavos ?? 0)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryDark,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        'Gain: ${netGain > 0 ? '+' : ''}${formatMoney(netGain)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: gainColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

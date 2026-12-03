@@ -1,3 +1,7 @@
+## [v1.0.8] - 2026-12-03
+
+Focus app on Gains vs Capital tracking (Sold Capital vs Gain and Restock Capital Recovery), collapse Parents Payout & Salary sections, and add quick daily Gain vs Capital summaries to POS and Sales History.
+
 ## [v1.0.7] - 2026-11-29
 
 Add 'That's It' quick checkout button, opt-in receipt for big stores, and offline receipt live print and save-to-device photo export

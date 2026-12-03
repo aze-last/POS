@@ -83,7 +83,7 @@ void main() {
 
       // Now outstanding balance = 6,000 - 2,000 = P4,000.00
       expect(find.text('P4,000.00'), findsOneWidget);
-      expect(find.text('P6,000.00'), findsOneWidget);
+      expect(find.text('P6,000.00'), findsWidgets);
 
       await cleanUpWidget(tester);
     });
@@ -98,6 +98,8 @@ void main() {
       await tester.pumpWidget(buildTestWidget());
       await tester.pumpAndSettle();
 
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+      await tester.pumpAndSettle();
       expect(find.text('P2,500.00'), findsWidgets);
 
       // Tap delete
@@ -114,14 +116,19 @@ void main() {
     });
 
     testWidgets(
-      'displays weekly overview card with amount to parents and salary and navigates to weekly summary',
+      'displays restock recovery card and capital-first weekly overview navigating to weekly summary',
       (tester) async {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        // Verify weekly overview card is rendered
-        expect(find.text('AMOUNT TO PARENTS'), findsOneWidget);
-        expect(find.text('YOUR SALARY THIS WEEK'), findsOneWidget);
+        // Verify Restock Capital Recovery card is rendered
+        expect(find.text('RESTOCK CAPITAL RECOVERY'), findsOneWidget);
+
+        // Scroll to and verify weekly overview card emphasizes Capital Sold & Net Gain
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+        await tester.pumpAndSettle();
+        expect(find.text('CAPITAL SOLD THIS WEEK'), findsOneWidget);
+        expect(find.text('NET GAIN THIS WEEK'), findsOneWidget);
         expect(find.text('View Full Weekly Breakdown'), findsOneWidget);
 
         // Tap "View Full Weekly Breakdown"
@@ -130,8 +137,8 @@ void main() {
 
         // Should now be on Weekly Summary screen
         expect(find.text('Weekly Summary'), findsOneWidget);
-        expect(find.text('TOTAL TO PARENTS'), findsOneWidget);
-        expect(find.text('MY TOTAL SALARY'), findsOneWidget);
+        expect(find.text('NET GAIN VS CAPITAL'), findsOneWidget);
+        expect(find.text('WEEKLY SALES'), findsOneWidget);
 
         await cleanUpWidget(tester);
       },

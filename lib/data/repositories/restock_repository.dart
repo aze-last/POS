@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../../domain/services/gains_calculator.dart';
+import '../../domain/services/pricing_calculator.dart';
 import '../database/app_database.dart';
 
 /// Aggregated financial ledger summarizing restock funding and repayments to parents.
@@ -134,9 +136,124 @@ class RestockRepository {
   }
 
   /// Streams the running parents balance ledger reactively.
-  Stream<ParentsBalanceLedger> watchParentsBalanceLedger() {
-    return _db.select(_db.restockPurchases).watch().asyncMap((_) async {
-      return getParentsBalanceLedger();
-    });
+  Stream<ParentsBalanceLedger> watchParentsBalanceLedger() async* {
+    yield await getParentsBalanceLedger();
+    await for (final _ in _db.tableUpdates(
+      TableUpdateQuery.onAllTables([_db.restockPurchases, _db.payouts]),
+    )) {
+      yield await getParentsBalanceLedger();
+    }
+  }
+
+  /// Computes Restock Capital Recovery summary (all-time, or bounded by [startDate]..[endDate]).
+  ///
+  /// Excludes voided sales and uses snapshotted capital per kg on sale items.
+  Future<RestockRecoverySummary> getRestockRecoverySummary({
+    DateTime? startDate,
+    DateTime? endDate,
+  }) async {
+    final DateTime? start = startDate != null
+        ? DateTime(startDate.year, startDate.month, startDate.day)
+        : null;
+    final DateTime? end = endDate != null
+        ? DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999)
+        : null;
+
+    var restockQuery = _db.select(_db.restockPurchases);
+    if (start != null && end != null) {
+      restockQuery = restockQuery
+        ..where(
+          (r) =>
+              r.date.isBiggerOrEqualValue(start) &
+              r.date.isSmallerOrEqualValue(end),
+        );
+    }
+    final purchases = await restockQuery.get();
+    final totalRestock = purchases.fold<int>(
+      0,
+      (sum, p) => sum + p.amountCentavos,
+    );
+
+    var salesQuery = _db.select(_db.sales)
+      ..where((s) => s.voided.equals(false));
+    if (start != null && end != null) {
+      salesQuery = salesQuery
+        ..where(
+          (s) =>
+              s.createdAt.isBiggerOrEqualValue(start) &
+              s.createdAt.isSmallerOrEqualValue(end),
+        );
+    }
+    final activeSales = await salesQuery.get();
+    final totalSales = activeSales.fold<int>(
+      0,
+      (sum, s) => sum + s.chargedCentavos,
+    );
+
+    int totalCapitalSold = 0;
+    if (activeSales.isNotEmpty) {
+      final saleIds = activeSales.map((s) => s.id).toList();
+      final items = await (_db.select(
+        _db.saleItems,
+      )..where((i) => i.saleId.isIn(saleIds))).get();
+      for (final item in items) {
+        totalCapitalSold += PricingCalculator.computeLineCapital(
+          grams: item.grams,
+          capitalPerKgCentavos: item.capitalPerKgCentavos,
+        );
+      }
+    }
+
+    var expenseQuery = _db.select(_db.expenses);
+    if (start != null && end != null) {
+      expenseQuery = expenseQuery
+        ..where(
+          (e) =>
+              e.date.isBiggerOrEqualValue(start) &
+              e.date.isSmallerOrEqualValue(end),
+        );
+    }
+    final expenses = await expenseQuery.get();
+    int totalSpoilage = 0;
+    int totalOtherExpenses = 0;
+    for (final exp in expenses) {
+      if (exp.type == 'spoilage') {
+        totalSpoilage += exp.amountCentavos;
+      } else {
+        totalOtherExpenses += exp.amountCentavos;
+      }
+    }
+
+    return GainsCalculator.calculateRestockRecovery(
+      restockCapitalCentavos: totalRestock,
+      salesCentavos: totalSales,
+      capitalSoldCentavos: totalCapitalSold,
+      spoilageCentavos: totalSpoilage,
+      otherExpensesCentavos: totalOtherExpenses,
+    );
+  }
+
+  /// Streams Restock Capital Recovery summary reactively across sales, items, expenses, and restocks.
+  Stream<RestockRecoverySummary> watchRestockRecoverySummary({
+    DateTime? startDate,
+    DateTime? endDate,
+  }) async* {
+    yield await getRestockRecoverySummary(
+      startDate: startDate,
+      endDate: endDate,
+    );
+    await for (final _ in _db.tableUpdates(
+      TableUpdateQuery.onAllTables([
+        _db.restockPurchases,
+        _db.sales,
+        _db.saleItems,
+        _db.expenses,
+      ]),
+    )) {
+      yield await getRestockRecoverySummary(
+        startDate: startDate,
+        endDate: endDate,
+      );
+    }
   }
 }

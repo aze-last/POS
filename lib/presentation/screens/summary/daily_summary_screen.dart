@@ -6,8 +6,11 @@ import '../../../domain/models/weight.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/expense_providers.dart';
 import '../../providers/payout_providers.dart';
+import '../../providers/restock_providers.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/capital_vs_gain_cards.dart';
 import '../expenses/expenses_screen.dart';
+import '../parents/parents_balance_screen.dart';
 import 'payout_section.dart';
 import 'weekly_summary_view.dart';
 
@@ -68,12 +71,12 @@ class DailySummaryScreen extends ConsumerWidget {
               segments: const [
                 ButtonSegment(
                   value: SummaryViewMode.daily,
-                  label: Text('Daily Payout'),
+                  label: Text('Daily'),
                   icon: Icon(Icons.today_outlined, size: 18),
                 ),
                 ButtonSegment(
                   value: SummaryViewMode.weekly,
-                  label: Text('Weekly Payout'),
+                  label: Text('Weekly'),
                   icon: Icon(Icons.calendar_view_week_outlined, size: 18),
                 ),
               ],
@@ -109,34 +112,11 @@ class DailySummaryScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Top KPI Overview Cards
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _KpiCard(
-                                label: 'TOTAL CHARGED',
-                                value: formatMoney(
-                                  summary.totalChargedCentavos,
-                                ),
-                                subtitle: summary.totalDiscountsCentavos > 0
-                                    ? '${summary.salesCount} sales (${formatMoney(summary.totalDiscountsCentavos)} discounts)'
-                                    : '${summary.salesCount} sales completed',
-                                valueColor: AppTheme.primaryDark,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _KpiCard(
-                                label: 'GROSS PROFIT',
-                                value: formatMoney(summary.grossProfitCentavos),
-                                subtitle:
-                                    'Capital: ${formatMoney(summary.capitalSoldCentavos)}',
-                                valueColor: summary.grossProfitCentavos >= 0
-                                    ? AppTheme.accentGreen
-                                    : AppTheme.accentRed,
-                              ),
-                            ),
-                          ],
+                        // Hero: Gains vs Capital
+                        CapitalVsGainCard(
+                          gains: summary.gainsSummary,
+                          salesCount: summary.salesCount,
+                          discountsCentavos: summary.totalDiscountsCentavos,
                         ),
                         if (summary.editedSalesCount > 0) ...[
                           const SizedBox(height: 8),
@@ -353,10 +333,118 @@ class DailySummaryScreen extends ConsumerWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
 
-                        // Complete Payout Settlement Section
-                        PayoutSection(summary: summary),
+                        // Restock Capital Recovery (All-Time)
+                        Consumer(
+                          builder: (context, ref, _) {
+                            final recoveryAsync = ref.watch(
+                              allTimeRestockRecoveryProvider,
+                            );
+                            return recoveryAsync.when(
+                              loading: () => const SizedBox.shrink(),
+                              error: (_, _) => const SizedBox.shrink(),
+                              data: (recovery) => Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: RestockRecoveryCard(
+                                  recovery: recovery,
+                                  periodSubtitle: 'All-time restock vs cash in',
+                                  onManageTap: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            const ParentsBalanceScreen(),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+
+                        // Collapsed-by-default Parents' Payout & Salary Settlement
+                        Card(
+                          margin: EdgeInsets.zero,
+                          elevation: 0,
+                          color: Colors.white,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: BorderSide(
+                              color: summary.isLocked
+                                  ? AppTheme.warningAmber
+                                  : Colors.grey.shade300,
+                              width: summary.isLocked ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Theme(
+                            data: Theme.of(context)
+                                .copyWith(dividerColor: Colors.transparent),
+                            child: ExpansionTile(
+                              initiallyExpanded: false,
+                              tilePadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                8,
+                                0,
+                                8,
+                                12,
+                              ),
+                              leading: const Icon(
+                                Icons.payments_outlined,
+                                color: AppTheme.primaryDark,
+                              ),
+                              title: Row(
+                                children: [
+                                  const Flexible(
+                                    child: Text(
+                                      "Parents' Payout & Salary",
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        color: AppTheme.primaryDark,
+                                      ),
+                                    ),
+                                  ),
+                                  if (summary.isLocked) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.warningAmber.withValues(
+                                          alpha: 0.15,
+                                        ),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text(
+                                        'LOCKED',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w900,
+                                          color: AppTheme.warningAmber,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              subtitle: Text(
+                                'To Parents: ${formatMoney(summary.calculation.actualToParentsCentavos)} · Salary: ${formatMoney(summary.calculation.actualSalaryCentavos)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              children: [PayoutSection(summary: summary)],
+                            ),
+                          ),
+                        ),
                         const SizedBox(height: 32),
                       ],
                     ),
@@ -413,60 +501,6 @@ class _SummaryDateBar extends StatelessWidget {
               selected: true,
               onSelected: (_) {},
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _KpiCard extends StatelessWidget {
-  final String label;
-  final String value;
-  final String subtitle;
-  final Color valueColor;
-
-  const _KpiCard({
-    required this.label,
-    required this.value,
-    required this.subtitle,
-    required this.valueColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.grey.shade300),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.textSecondary,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
-              color: valueColor,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-          ),
         ],
       ),
     );

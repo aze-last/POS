@@ -4,7 +4,10 @@ import 'package:intl/intl.dart';
 
 import '../../../domain/utils/formatters.dart';
 import '../../providers/payout_providers.dart';
+import '../../providers/restock_providers.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/capital_vs_gain_cards.dart';
+import '../parents/parents_balance_screen.dart';
 
 /// Interactive weekly summary view aggregating 7-day Monday–Sunday settlements.
 class WeeklySummaryView extends ConsumerWidget {
@@ -32,38 +35,72 @@ class WeeklySummaryView extends ConsumerWidget {
             ),
             data: (weeklyState) {
               final calc = weeklyState.calculation;
+              final gains = weeklyState.gainsSummary;
+              final weekRecoveryAsync = ref.watch(
+                weeklyRestockRecoveryProvider(selectedRefDate),
+              );
+              final netColor = gains.isNetLoss
+                  ? AppTheme.accentRed
+                  : AppTheme.accentGreen;
 
               return SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Top Big Highlight Cards for Parents & Salary
+                    // Top Big Highlight Cards for Gains vs Capital
                     Row(
                       children: [
                         Expanded(
                           child: _WeeklyKpiCard(
-                            label: 'TOTAL TO PARENTS',
-                            value: formatMoney(calc.totalToParentsCentavos),
-                            subtitle: 'Capital + Spoilage for week',
-                            badgeText: '${calc.lockedDaysCount}/7 days locked',
-                            valueColor: AppTheme.primaryDark,
+                            label: 'NET GAIN VS CAPITAL',
+                            value: formatMoney(calc.totalNetProfitCentavos),
+                            subtitle:
+                                'Capital sold: ${formatMoney(calc.totalCapitalSoldCentavos)}',
+                            badgeText: formatBasisPointsPercent(
+                              gains.netGainBasisPoints,
+                              includePlus: true,
+                            ),
+                            valueColor: netColor,
                             backgroundColor: Colors.white,
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _WeeklyKpiCard(
-                            label: 'MY TOTAL SALARY',
-                            value: formatMoney(calc.totalSalaryCentavos),
-                            subtitle: 'Your weekly earnings',
-                            valueColor: AppTheme.accentGreen,
+                            label: 'WEEKLY SALES',
+                            value: formatMoney(calc.totalSalesCentavos),
+                            subtitle:
+                                'Gross gain: ${formatMoney(calc.totalGrossProfitCentavos)}',
+                            badgeText: '${calc.lockedDaysCount}/7 locked',
+                            valueColor: AppTheme.primaryDark,
                             backgroundColor: Colors.white,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 14),
+
+                    // Weekly Restock Capital vs Sales Card
+                    weekRecoveryAsync.when(
+                      loading: () => const SizedBox.shrink(),
+                      error: (_, _) => const SizedBox.shrink(),
+                      data: (recovery) => Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: RestockRecoveryCard(
+                          recovery: recovery,
+                          title: 'RESTOCK CAPITAL VS SALES',
+                          periodSubtitle: 'Selected week restock vs cash in',
+                          onManageTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ParentsBalanceScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
 
                     // Weekly Consolidated Financials Card
                     Container(
@@ -106,7 +143,8 @@ class WeeklySummaryView extends ConsumerWidget {
                                 '-${formatMoney(calc.totalCapitalSoldCentavos)}',
                           ),
                           _MetricRow(
-                            label: 'Gross Profit',
+                            label:
+                                'Gross Gain (${formatBasisPointsPercent(gains.grossGainBasisPoints, includePlus: true)})',
                             value: formatMoney(calc.totalGrossProfitCentavos),
                             isBold: true,
                           ),
@@ -122,24 +160,12 @@ class WeeklySummaryView extends ConsumerWidget {
                           ),
                           const Divider(),
                           _MetricRow(
-                            label: 'Net Profit',
+                            label:
+                                'Net Gain (${formatBasisPointsPercent(gains.netGainBasisPoints, includePlus: true)})',
                             value: formatMoney(calc.totalNetProfitCentavos),
                             isBold: true,
                             fontSize: 16,
-                            valueColor: calc.totalNetProfitCentavos >= 0
-                                ? AppTheme.accentGreen
-                                : AppTheme.accentRed,
-                          ),
-                          const SizedBox(height: 4),
-                          _MetricRow(
-                            label:
-                                'Reserve Cash (${calc.hasShortfall ? 'Deficit' : 'Surplus'})',
-                            value: formatMoney(calc.totalReserveCentavos),
-                            fontSize: 15,
-                            isBold: true,
-                            valueColor: calc.hasShortfall
-                                ? AppTheme.accentRed
-                                : AppTheme.primaryDark,
+                            valueColor: netColor,
                           ),
                         ],
                       ),
@@ -189,6 +215,97 @@ class WeeklySummaryView extends ConsumerWidget {
                         },
                       );
                     }),
+                    const SizedBox(height: 14),
+
+                    // Collapsed-by-default Parents' Payout & Salary Summary
+                    Card(
+                      margin: EdgeInsets.zero,
+                      elevation: 0,
+                      color: Colors.white,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: Colors.grey.shade300),
+                      ),
+                      child: Theme(
+                        data: Theme.of(context)
+                            .copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          initiallyExpanded: false,
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 4,
+                          ),
+                          childrenPadding: const EdgeInsets.fromLTRB(
+                            16,
+                            0,
+                            16,
+                            16,
+                          ),
+                          leading: const Icon(
+                            Icons.payments_outlined,
+                            color: AppTheme.primaryDark,
+                          ),
+                          title: const Text(
+                            "Parents' Payout & Salary Summary",
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: AppTheme.primaryDark,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'To Parents: ${formatMoney(calc.totalToParentsCentavos)} · Salary: ${formatMoney(calc.totalSalaryCentavos)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _WeeklyKpiCard(
+                                    label: 'TOTAL TO PARENTS',
+                                    value: formatMoney(
+                                      calc.totalToParentsCentavos,
+                                    ),
+                                    subtitle: 'Capital + Spoilage for week',
+                                    badgeText:
+                                        '${calc.lockedDaysCount}/7 locked',
+                                    valueColor: AppTheme.primaryDark,
+                                    backgroundColor: AppTheme.backgroundLight,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _WeeklyKpiCard(
+                                    label: 'MY TOTAL SALARY',
+                                    value: formatMoney(
+                                      calc.totalSalaryCentavos,
+                                    ),
+                                    subtitle: 'Weekly salary allocation',
+                                    valueColor: AppTheme.accentGreen,
+                                    backgroundColor: AppTheme.backgroundLight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            _MetricRow(
+                              label:
+                                  'Reserve Cash (${calc.hasShortfall ? 'Deficit' : 'Surplus'})',
+                              value: formatMoney(calc.totalReserveCentavos),
+                              fontSize: 14,
+                              isBold: true,
+                              valueColor: calc.hasShortfall
+                                  ? AppTheme.accentRed
+                                  : AppTheme.primaryDark,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 32),
                   ],
                 ),
@@ -525,7 +642,7 @@ class _DaySummaryCard extends StatelessWidget {
                 ),
               ),
 
-              // To Parents & Salary Columns
+              // Capital & Net Gain Columns
               Expanded(
                 flex: 4,
                 child: Column(
@@ -535,14 +652,14 @@ class _DaySummaryCard extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         const Text(
-                          'To Parents: ',
+                          'Cap: ',
                           style: TextStyle(
                             fontSize: 12,
                             color: AppTheme.textSecondary,
                           ),
                         ),
                         Text(
-                          formatMoney(day.toParentsCentavos),
+                          formatMoney(day.capitalSoldCentavos),
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
@@ -556,18 +673,20 @@ class _DaySummaryCard extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         const Text(
-                          'Salary: ',
+                          'Gain: ',
                           style: TextStyle(
                             fontSize: 12,
                             color: AppTheme.textSecondary,
                           ),
                         ),
                         Text(
-                          formatMoney(day.salaryCentavos),
-                          style: const TextStyle(
+                          '${day.netProfitCentavos > 0 ? '+' : ''}${formatMoney(day.netProfitCentavos)}',
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.bold,
-                            color: AppTheme.accentGreen,
+                            color: day.netProfitCentavos >= 0
+                                ? AppTheme.accentGreen
+                                : AppTheme.accentRed,
                           ),
                         ),
                       ],

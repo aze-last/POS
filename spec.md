@@ -65,6 +65,7 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 
 ### 5.1 Main (POS)
 - Grid of uniform cards, one per active product (prominent product photo with eco fallback placeholder, variety name, current price/kg, and capital/kg), ordered by sort_order. Plain cards, not bento.
+- Compact **Today's Gain vs Capital** summary strip above the grid (reactive to today's non-voided sales and expenses/spoilage): displays Today's Sales, Capital Sold, Net Gain, and Gain % vs Capital. Tapping navigates to Daily Summary.
 - Tap card opens a bottom sheet: product photo and variety name header, scale-style weight input, price/kg field prefilled with product default and editable FOR THIS SALE ONLY (does not change the product), live line value, `"Add to Cart"` (adds item and stays on grid for multi-item sales) and `"That's It"` (adds item and jumps directly to checkout/payment).
 - Persistent cart bar: item count + total. Tap opens the cart.
 - Cart: lines (product, kg/g, price/kg, line value) with edit and remove; exact total; editable "Amount to charge" + Round down/up; "Amount paid" field; quick-cash buttons 50, 100, 200, 500, 1000 plus manual typing; live Change = paid - charged; optional `"Receipt (for big stores)"` toggle (default OFF).
@@ -83,7 +84,8 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 
 ### 5.3 Sales history
 - Grouped by day, expandable to lines. Date filter.
-- Per sale: exact total, charged, discount, paid, change, profit.
+- Summary banner displays **Sales**, **Capital** (snapshotted), and **Gain vs Capital** (`+P...` and `% vs capital`), with day headers and sale cards showing Capital alongside Gain/Profit.
+- Per sale: exact total, charged, discount, paid, change, capital, profit/gain.
 - In Sales History, every non-voided sale gets an "Edit" action (next to Void), and sale details include a "Receipt" action to view, live-print, or save the receipt as a photo.
 - Edit opens the same cart/payment UI used for new sales, prefilled with the sale's lines, charged amount, and paid amount. REUSE existing bottom sheet, cart widgets, and domain functions. Do not write a second copy of any money math.
 - Editable: add a line, remove a line, change product, kg/g, price per kg on a line, "Amount to charge" (with Round down/Round up), "Amount paid".
@@ -109,22 +111,28 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 
 ### 5.5 Daily & Weekly Summary
 - **Daily View (selected day)**:
-  - Total charged, total capital cost, gross profit, number of sales, total discounts, total kg per product.
-  - Payout section (see section 6).
+  - Segmented toggle switches cleanly between **Daily** and **Weekly**.
+  - Top hero **Gains vs Capital** card: Sales (Charged), Sold Capital, Gross Gain (`% vs capital`), Spoilage & Expenses, and **Net Gain** (`% vs capital`, red if negative), with a visual Capital vs Gain comparison bar.
+  - **Restock Capital Recovery** summary card: shows all-time Restock Capital spent vs Cash Collected after operational expenses (`Sales - Other Expenses`), recovery progress (`% recovered`, amount left to recover or surplus above restock), and cumulative Net Gain, with a shortcut to Parents' Balance / Capital Ledger.
+  - Total discounts, total kg sold per product, expenses & spoilage bar.
+  - **Parents' Payout & Salary Settlement** (see section 6) is kept **collapsed by default** at the bottom inside an expandable card, showing a concise 1-line summary in its collapsed header (`To Parents: P... · Salary: P...` + `LOCKED`/`Open` status) and expanding to the full 8-step settlement, override fields, and Lock/Reopen controls.
 - **Weekly View (selected 7-day Monday–Sunday week)**:
   - Toggle between Daily and Weekly views seamlessly.
   - Week navigation: Previous week, Current week, Next week, with calendar week picker.
-  - Weekly KPI summary:
-    - Total Amount to Parents for the week: sum of all 7 days' to_parents amounts (using locked amounts for locked days, live suggested amounts for unlocked days).
-    - Total Salary for the week: sum of all 7 days' salary amounts (using locked amounts for locked days, live suggested amounts for unlocked days).
-    - Total Sales Charged, Total Produce Capital Sold, Total Spoilage & Expenses, Net Profit, and Reserve.
+  - Top Weekly KPI summary:
+    - **Net Gain vs Capital**: weekly net gain (`Sales - Capital Sold - Spoilage - Other Expenses`), capital sold, and `% vs capital` badge.
+    - **Weekly Sales & Gross Gain**: total charged sales, gross gain, and locked days count.
+  - **Restock Capital vs Sales** card: compares this week's Restock Purchases against this week's Sales & Net Gain, plus all-time Capital Recovery progress.
+  - Weekly Financial Consolidation card: Total Sales Charged, Produce Capital Sold, Gross Gain, Spoilage Losses, Operational Expenses, Net Gain.
   - Day-by-Day 7-Day Breakdown Table (Monday through Sunday):
-    - Displays each day's date, day name, charged sales, amount to parents, salary, and locked/pending status badge.
+    - Displays each day's date, status badge, Sales, **Capital**, and **Net Gain** (`+P...` / `-P...`).
     - Tapping any day row navigates directly to that day's Daily Summary for inspection or payout locking.
+  - **Parents' Payout & Salary Summary** (`TOTAL TO PARENTS`, `MY TOTAL SALARY`, and `Reserve Cash`) is kept **collapsed by default** at the bottom inside an expandable section.
 
-### 5.6 Parents' Balance
-- Running view: total restock spend (restock_purchases), total returned to parents (locked payouts), outstanding balance = restock spend - returned.
-- Weekly overview card: shows this week's repayment to parents and salary earned with a quick shortcut to Weekly Summary.
+### 5.6 Parents' Balance (Capital Recovery & Ledger)
+- Top **Restock Capital vs Gain & Recovery** card: shows Total Restock Capital Spent, Total Sales Collected (and Cash After Operational Expenses), Capital Recovery % progress bar (remaining to break even or surplus above restock), and Cumulative Net Gain (`Sales - Sold Capital - Spoilage - Other Expenses`).
+- Running ledger view: total restock spend (`restock_purchases`), total returned to parents (locked payouts), outstanding balance = restock spend - returned.
+- Weekly overview card: highlights this week's **Capital Sold** & **Net Gain** alongside a secondary line for Amount to Parents & Salary, with a quick shortcut to Weekly Summary.
 - Manual entry for restock purchases.
 
 ### 5.7 Settings
@@ -170,6 +178,23 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - $\text{weekly\_net\_profit} = \text{weekly\_gross\_profit} - \text{weekly\_spoilage} - \text{weekly\_other\_expenses}$
   - $\text{weekly\_reserve} = \sum_{d=1}^7 \text{reserve}_d$
 - All math in integer centavos. No floating point. Zero Flutter imports in domain logic. Fully unit tested.
+
+### 6.2 Gains vs Capital & Restock Recovery Logic
+- All percentages and ratios are computed in integer basis points (`100% = 10,000 bps`) using integer round-half-up arithmetic (zero `double`/`float`).
+- `computeGainBasisPoints(gainCentavos, capitalCentavos)`:
+  - Returns `0` when `capitalCentavos <= 0`.
+  - Otherwise rounds half-up: `sign * ((|gainCentavos| * 10000 + capitalCentavos ~/ 2) ~/ capitalCentavos)`.
+- **Sold Capital vs Gain** (`CapitalVsGainSummary`):
+  - `gross_gain = sales - capital_sold`
+  - `net_gain = gross_gain - spoilage - other_expenses`
+  - `gross_gain_bps = computeGainBasisPoints(gross_gain, capital_sold)`
+  - `net_gain_bps = computeGainBasisPoints(net_gain, capital_sold)`
+- **Restock Capital Recovery** (`RestockRecoverySummary`):
+  - `cash_after_expenses = sales - other_expenses`
+  - `recovery_delta = cash_after_expenses - restock_capital` (negative = remaining to break even; >= 0 = surplus above restock capital)
+  - `recovery_bps = computeGainBasisPoints(cash_after_expenses, restock_capital)` (clamped/displayed in integer tenths of a percent via `formatBasisPointsPercent`)
+  - `net_gain = sales - capital_sold - spoilage - other_expenses`
+- Formatted via single shared helper `formatBasisPointsPercent` in `lib/domain/utils/formatters.dart`.
 
 ## 7. Backup & In-App Updates
 
@@ -247,6 +272,12 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - Editing an existing line only shows `"Update Line"` (no `"That's It"`).
   - `ReceiptDialog` renders `"Print"` and `"Save Photo"` actions, captures valid PNG bytes from the receipt boundary, and invokes the `ReceiptExportService` platform channel / shows inline status feedback.
   - Default checkout (receipt toggle OFF) completes without blocking modal, shows confirmation SnackBar with change and `"Receipt"` button; toggling `"Receipt (for big stores)"` ON opens `ReceiptDialog` automatically on completion.
+- **Gains vs Capital & Restock Recovery Tests**:
+  - `GainsCalculator` pure Dart tests: zero capital edge cases, positive gain %, negative loss %, half-up basis point rounding, restock recovery below/at/above 100%, and `formatBasisPointsPercent`.
+  - `PosScreen`: renders Today's Gain vs Capital quick strip and updates after a sale.
+  - `SalesHistoryScreen`: summary banner, day headers, and sale cards display Sales, Capital, and Gain vs Capital (`%`).
+  - `DailySummaryScreen` & `WeeklySummaryView`: Gains vs Capital & Restock Capital Recovery appear at the top; Parents' Payout & Salary sections start collapsed at the bottom and expand on tap to expose lock/reopen & payout controls.
+  - `ParentsBalanceScreen`: displays Restock Capital vs Sales/Gain Recovery card and Capital-first Weekly Overview card.
 
 ## 10. Reviewer checklist
 
