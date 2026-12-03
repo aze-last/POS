@@ -5,6 +5,8 @@ import 'package:drift/drift.dart';
 import '../../domain/models/weight.dart';
 import '../../domain/services/pricing_calculator.dart';
 import '../database/app_database.dart';
+import '../database/outbox_writer.dart';
+import 'stock_batch_repository.dart';
 
 /// Exception thrown when attempting to edit or void a sale on a locked payout day.
 class SaleModificationLockedException implements Exception {
@@ -17,12 +19,12 @@ class SaleModificationLockedException implements Exception {
 
 /// Input data for an itemized line when completing or editing a sale.
 class SaleLineInput {
-  final int productId;
+  final String productId;
   final String productName;
   final Weight weight;
   final int pricePerKgCentavos;
   final int capitalPerKgCentavos;
-  final int? originalItemId;
+  final String? originalItemId;
 
   const SaleLineInput({
     required this.productId,
@@ -44,7 +46,7 @@ class SaleLineInput {
   );
 }
 
-/// Result returned after atomically completing a sale.
+/// Result returned after atomically completing or editing a sale.
 class CompletedSaleResult {
   final Sale sale;
   final List<SaleItem> items;
@@ -104,7 +106,8 @@ class SaleRepository {
               (p) =>
                   p.date.isBiggerOrEqualValue(start) &
                   p.date.isSmallerOrEqualValue(end) &
-                  p.locked.equals(true),
+                  p.locked.equals(true) &
+                  p.deletedAt.isNull(),
             ))
             .get();
 
@@ -115,13 +118,45 @@ class SaleRepository {
   Future<void> reopenDay(DateTime date) async {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
+    final nowUtc = DateTime.now().toUtc();
 
-    await (_db.update(_db.payouts)..where(
-          (p) =>
-              p.date.isBiggerOrEqualValue(start) &
-              p.date.isSmallerOrEqualValue(end),
-        ))
-        .write(const PayoutsCompanion(locked: Value(false)));
+    await _db.transaction(() async {
+      final targets =
+          await (_db.select(_db.payouts)..where(
+                (p) =>
+                    p.date.isBiggerOrEqualValue(start) &
+                    p.date.isSmallerOrEqualValue(end) &
+                    p.deletedAt.isNull(),
+              ))
+              .get();
+      if (targets.isEmpty) return;
+
+      await (_db.update(_db.payouts)..where(
+            (p) =>
+                p.date.isBiggerOrEqualValue(start) &
+                p.date.isSmallerOrEqualValue(end) &
+                p.deletedAt.isNull(),
+          ))
+          .write(
+            PayoutsCompanion(
+              locked: const Value(false),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+
+      final outbox = OutboxWriter(_db);
+      for (final target in targets) {
+        final updated = await (_db.select(
+          _db.payouts,
+        )..where((p) => p.id.equals(target.id))).getSingle();
+        await outbox.enqueueUpsert(
+          entityType: 'payouts',
+          entityId: updated.id,
+          payload: OutboxWriter.payoutPayload(updated),
+          baseUpdatedAt: nowUtc,
+        );
+      }
+    });
   }
 
   /// Atomically completes a sale in a single database transaction.
@@ -157,11 +192,13 @@ class SaleRepository {
     final discountCentavos = exactTotal > chargedCentavos
         ? exactTotal - chargedCentavos
         : 0;
+    final nowUtc = DateTime.now().toUtc();
 
     return _db.transaction(() async {
-      final saleId = await _db
+      final outbox = OutboxWriter(_db);
+      final sale = await _db
           .into(_db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: createdAt ?? DateTime.now(),
               exactTotalCentavos: exactTotal,
@@ -169,33 +206,54 @@ class SaleRepository {
               paidCentavos: paidCentavos,
               changeCentavos: changeCentavos,
               voided: const Value(false),
+              updatedAt: Value(nowUtc),
             ),
           );
 
+      await outbox.enqueueUpsert(
+        entityType: 'sales',
+        entityId: sale.id,
+        payload: OutboxWriter.salePayload(sale),
+        baseUpdatedAt: nowUtc,
+      );
+
       final insertedItems = <SaleItem>[];
       for (final line in lines) {
-        final itemId = await _db
+        final item = await _db
             .into(_db.saleItems)
-            .insert(
+            .insertReturning(
               SaleItemsCompanion.insert(
-                saleId: saleId,
+                saleId: sale.id,
                 productId: line.productId,
                 productNameSnapshot: line.productName,
                 grams: line.weight.grams,
                 pricePerKgCentavos: line.pricePerKgCentavos,
                 capitalPerKgCentavos: line.capitalPerKgCentavos,
+                updatedAt: Value(nowUtc),
               ),
             );
-
-        final item = await (_db.select(
-          _db.saleItems,
-        )..where((i) => i.id.equals(itemId))).getSingle();
         insertedItems.add(item);
+
+        await outbox.enqueueUpsert(
+          entityType: 'sale_items',
+          entityId: item.id,
+          payload: OutboxWriter.saleItemPayload(item),
+          baseUpdatedAt: nowUtc,
+        );
       }
 
-      final sale = await (_db.select(
-        _db.sales,
-      )..where((s) => s.id.equals(saleId))).getSingle();
+      final batchRepo = StockBatchRepository(_db);
+      final deductedByProduct = <String, int>{};
+      for (final line in lines) {
+        deductedByProduct.update(
+          line.productId,
+          (prev) => prev + line.weight.grams,
+          ifAbsent: () => line.weight.grams,
+        );
+      }
+      for (final entry in deductedByProduct.entries) {
+        await batchRepo.applyProductStockDeltaInTx(entry.key, -entry.value);
+      }
 
       return CompletedSaleResult(
         sale: sale,
@@ -206,54 +264,75 @@ class SaleRepository {
   }
 
   /// Voids a sale with audit protection and day-lock verification inside a single transaction.
-  ///
-  /// Keeps the database row, sets voided = true, and preserves line items.
-  /// Throws SaleModificationLockedException if the day's payout is locked.
-  Future<void> voidSale(int saleId) async {
+  Future<void> voidSale(String saleId) async {
+    final nowUtc = DateTime.now().toUtc();
     await _db.transaction(() async {
-      final sale = await (_db.select(
-        _db.sales,
-      )..where((s) => s.id.equals(saleId))).getSingleOrNull();
+      final outbox = OutboxWriter(_db);
+      final sale =
+          await (_db.select(_db.sales)
+                ..where((s) => s.id.equals(saleId) & s.deletedAt.isNull()))
+              .getSingleOrNull();
       if (sale == null) {
         throw ArgumentError('Sale with id $saleId not found');
       }
 
-      // Verify if day is locked inside transaction to prevent race conditions
       if (await isDayLocked(sale.createdAt)) {
         throw const SaleModificationLockedException(
           'This day payout is locked. Reopen the day first to void or edit sales.',
         );
       }
 
+      if (sale.voided) return;
+
       await (_db.update(_db.sales)..where((s) => s.id.equals(saleId))).write(
-        const SalesCompanion(voided: Value(true)),
+        SalesCompanion(voided: const Value(true), updatedAt: Value(nowUtc)),
       );
+      final voidedSale = await (_db.select(
+        _db.sales,
+      )..where((s) => s.id.equals(saleId))).getSingle();
+      await outbox.enqueueUpsert(
+        entityType: 'sales',
+        entityId: voidedSale.id,
+        payload: OutboxWriter.salePayload(voidedSale),
+        baseUpdatedAt: nowUtc,
+      );
+
+      final items = await (_db.select(
+        _db.saleItems,
+      )..where((i) => i.saleId.equals(saleId) & i.deletedAt.isNull())).get();
+      final batchRepo = StockBatchRepository(_db);
+      final restoredByProduct = <String, int>{};
+      for (final item in items) {
+        restoredByProduct.update(
+          item.productId,
+          (prev) => prev + item.grams,
+          ifAbsent: () => item.grams,
+        );
+      }
+      for (final entry in restoredByProduct.entries) {
+        await batchRepo.applyProductStockDeltaInTx(entry.key, entry.value);
+      }
     });
   }
 
   /// Edits an existing sale atomically in a single transaction.
   ///
-  /// Capital snapshot rules (Spec Section 4 & 9):
-  /// - Line unchanged in product: KEEP its original capital_per_kg snapshot, even if grams or price changed.
-  /// - Line with a changed product, or a newly added line: use that product's CURRENT capital per kg.
-  /// - Never recompute old profit from live capital for untouched lines.
-  ///
-  /// Audit trail:
-  /// - Creates an immutable row in sale_edits with full before_json and after_json.
-  /// - Updates sales.edited_at and increments sales.edit_count.
-  /// - Throws SaleModificationLockedException if the day's payout is locked.
-  /// - Throws StateError if the sale is voided.
+  /// Retains unchanged-line UUIDs when `originalItemId` is provided, soft-deletes
+  /// removed lines with `deletedAt` tombstones, inserts new lines with UUIDs,
+  /// appends an immutable `sale_edits` row, and enqueues outbox mutations.
   Future<CompletedSaleResult> editSale({
-    required int saleId,
+    required String saleId,
     required List<SaleLineInput> newLines,
     required int chargedCentavos,
     required int paidCentavos,
     String? reason,
   }) async {
     return _db.transaction(() async {
-      final sale = await (_db.select(
-        _db.sales,
-      )..where((s) => s.id.equals(saleId))).getSingleOrNull();
+      final outbox = OutboxWriter(_db);
+      final sale =
+          await (_db.select(_db.sales)
+                ..where((s) => s.id.equals(saleId) & s.deletedAt.isNull()))
+              .getSingleOrNull();
       if (sale == null) {
         throw ArgumentError('Sale with id $saleId not found');
       }
@@ -291,16 +370,14 @@ class SaleRepository {
         throw ArgumentError('Paid amount cannot be less than charged amount');
       }
 
-      // Fetch old items to capture before_json and respect capital snapshot rules
       final oldItems = await (_db.select(
         _db.saleItems,
-      )..where((i) => i.saleId.equals(saleId))).get();
+      )..where((i) => i.saleId.equals(saleId) & i.deletedAt.isNull())).get();
 
-      // Fetch current catalog products to obtain current capital for new/changed products
       final catalogProducts = await _db.select(_db.products).get();
       final productMap = {for (final p in catalogProducts) p.id: p};
 
-      // 1. Calculate before_json state
+      // 1. Capture before_json snapshot
       final oldLineValues = [
         for (final item in oldItems)
           PricingCalculator.computeLineValue(
@@ -348,23 +425,19 @@ class SaleRepository {
               .where((i) => i.id == line.originalItemId)
               .firstOrNull;
           if (matchedOld != null && matchedOld.productId == line.productId) {
-            // Line unchanged in product: KEEP its original capital_per_kg snapshot
             capital = matchedOld.capitalPerKgCentavos;
           } else {
-            // Product changed: use that product's CURRENT capital per kg
             capital =
                 productMap[line.productId]?.capitalCentavos ??
                 line.capitalPerKgCentavos;
           }
         } else {
-          // Check if there is an old item with matching product
           final matchedOld = oldItems
               .where((i) => i.productId == line.productId)
               .firstOrNull;
           if (matchedOld != null) {
             capital = matchedOld.capitalPerKgCentavos;
           } else {
-            // Newly added line: use that product's CURRENT capital per kg
             capital =
                 productMap[line.productId]?.capitalCentavos ??
                 line.capitalPerKgCentavos;
@@ -392,6 +465,7 @@ class SaleRepository {
       );
 
       final editedAt = DateTime.now();
+      final nowUtc = editedAt.toUtc();
 
       // 4. Update sales header
       await (_db.update(_db.sales)..where((s) => s.id.equals(saleId))).write(
@@ -402,33 +476,101 @@ class SaleRepository {
           changeCentavos: Value(changeCentavos),
           editedAt: Value(editedAt),
           editCount: Value(sale.editCount + 1),
+          updatedAt: Value(nowUtc),
         ),
       );
+      final updatedSale = await (_db.select(
+        _db.sales,
+      )..where((s) => s.id.equals(saleId))).getSingle();
+      await outbox.enqueueUpsert(
+        entityType: 'sales',
+        entityId: updatedSale.id,
+        payload: OutboxWriter.salePayload(updatedSale),
+        baseUpdatedAt: nowUtc,
+      );
 
-      // 5. Replace sale_items
-      await (_db.delete(
-        _db.saleItems,
-      )..where((i) => i.saleId.equals(saleId))).go();
+      // 5. Update retained sale_items in place, insert new ones, soft-delete removed ones
+      final oldById = {for (final item in oldItems) item.id: item};
+      final retainedIds = <String>{};
+      final activeItems = <SaleItem>[];
 
-      final insertedItems = <SaleItem>[];
       for (int i = 0; i < newLines.length; i++) {
         final line = newLines[i];
-        final item = await _db
-            .into(_db.saleItems)
-            .insertReturning(
-              SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: line.productId,
-                productNameSnapshot: line.productName,
-                grams: line.weight.grams,
-                pricePerKgCentavos: line.pricePerKgCentavos,
-                capitalPerKgCentavos: effectiveCapitals[i],
-              ),
-            );
-        insertedItems.add(item);
+        final origId = line.originalItemId;
+        if (origId != null &&
+            oldById.containsKey(origId) &&
+            !retainedIds.contains(origId)) {
+          retainedIds.add(origId);
+          await (_db.update(
+            _db.saleItems,
+          )..where((item) => item.id.equals(origId))).write(
+            SaleItemsCompanion(
+              productId: Value(line.productId),
+              productNameSnapshot: Value(line.productName),
+              grams: Value(line.weight.grams),
+              pricePerKgCentavos: Value(line.pricePerKgCentavos),
+              capitalPerKgCentavos: Value(effectiveCapitals[i]),
+              updatedAt: Value(nowUtc),
+              deletedAt: const Value(null),
+            ),
+          );
+          final updatedItem = await (_db.select(
+            _db.saleItems,
+          )..where((item) => item.id.equals(origId))).getSingle();
+          activeItems.add(updatedItem);
+          await outbox.enqueueUpsert(
+            entityType: 'sale_items',
+            entityId: updatedItem.id,
+            payload: OutboxWriter.saleItemPayload(updatedItem),
+            baseUpdatedAt: nowUtc,
+          );
+        } else {
+          final inserted = await _db
+              .into(_db.saleItems)
+              .insertReturning(
+                SaleItemsCompanion.insert(
+                  saleId: saleId,
+                  productId: line.productId,
+                  productNameSnapshot: line.productName,
+                  grams: line.weight.grams,
+                  pricePerKgCentavos: line.pricePerKgCentavos,
+                  capitalPerKgCentavos: effectiveCapitals[i],
+                  updatedAt: Value(nowUtc),
+                ),
+              );
+          activeItems.add(inserted);
+          await outbox.enqueueUpsert(
+            entityType: 'sale_items',
+            entityId: inserted.id,
+            payload: OutboxWriter.saleItemPayload(inserted),
+            baseUpdatedAt: nowUtc,
+          );
+        }
       }
 
-      // 6. Record after_json and insert into sale_edits audit ledger
+      for (final oldItem in oldItems) {
+        if (!retainedIds.contains(oldItem.id)) {
+          await (_db.update(
+            _db.saleItems,
+          )..where((item) => item.id.equals(oldItem.id))).write(
+            SaleItemsCompanion(
+              deletedAt: Value(nowUtc),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+          final softDeleted = await (_db.select(
+            _db.saleItems,
+          )..where((item) => item.id.equals(oldItem.id))).getSingle();
+          await outbox.enqueueDelete(
+            entityType: 'sale_items',
+            entityId: softDeleted.id,
+            payload: OutboxWriter.saleItemPayload(softDeleted),
+            baseUpdatedAt: nowUtc,
+          );
+        }
+      }
+
+      // 6. Record after_json and insert immutable sale_edits audit row
       final afterMap = {
         'id': sale.id,
         'created_at': sale.createdAt.toIso8601String(),
@@ -438,23 +580,23 @@ class SaleRepository {
         'change_centavos': changeCentavos,
         'voided': sale.voided,
         'lines': [
-          for (int i = 0; i < insertedItems.length; i++)
+          for (int i = 0; i < activeItems.length; i++)
             {
-              'id': insertedItems[i].id,
-              'product_id': insertedItems[i].productId,
-              'product_name': insertedItems[i].productNameSnapshot,
-              'grams': insertedItems[i].grams,
-              'price_per_kg_centavos': insertedItems[i].pricePerKgCentavos,
-              'capital_per_kg_centavos': insertedItems[i].capitalPerKgCentavos,
+              'id': activeItems[i].id,
+              'product_id': activeItems[i].productId,
+              'product_name': activeItems[i].productNameSnapshot,
+              'grams': activeItems[i].grams,
+              'price_per_kg_centavos': activeItems[i].pricePerKgCentavos,
+              'capital_per_kg_centavos': activeItems[i].capitalPerKgCentavos,
               'line_value_centavos': newLineValues[i],
               'line_discount_centavos': newDiscounts[i],
             },
         ],
       };
 
-      await _db
+      final editRow = await _db
           .into(_db.saleEdits)
-          .insert(
+          .insertReturning(
             SaleEditsCompanion.insert(
               saleId: saleId,
               editedAt: editedAt,
@@ -463,44 +605,75 @@ class SaleRepository {
               reason: Value(reason),
             ),
           );
+      await outbox.enqueueUpsert(
+        entityType: 'sale_edits',
+        entityId: editRow.id,
+        payload: OutboxWriter.saleEditPayload(editRow),
+        baseUpdatedAt: nowUtc,
+      );
 
-      final updatedSale = await (_db.select(
-        _db.sales,
-      )..where((s) => s.id.equals(saleId))).getSingle();
+      // 7. Adjust stock batches by per-product net gram delta
+      final deltaByProduct = <String, int>{};
+      for (final oldItem in oldItems) {
+        deltaByProduct.update(
+          oldItem.productId,
+          (prev) => prev + oldItem.grams,
+          ifAbsent: () => oldItem.grams,
+        );
+      }
+      for (final newLine in newLines) {
+        deltaByProduct.update(
+          newLine.productId,
+          (prev) => prev - newLine.weight.grams,
+          ifAbsent: () => -newLine.weight.grams,
+        );
+      }
+      final batchRepo = StockBatchRepository(_db);
+      for (final entry in deltaByProduct.entries) {
+        if (entry.value != 0) {
+          await batchRepo.applyProductStockDeltaInTx(entry.key, entry.value);
+        }
+      }
 
       return CompletedSaleResult(
         sale: updatedSale,
-        items: insertedItems,
+        items: activeItems,
         discountCentavos: totalDiscount,
       );
     });
   }
 
   /// Retrieves chronological audit edits for a sale.
-  Future<List<SaleEdit>> getSaleEdits(int saleId) {
+  Future<List<SaleEdit>> getSaleEdits(String saleId) {
     return (_db.select(_db.saleEdits)
           ..where((e) => e.saleId.equals(saleId))
           ..orderBy([
             (e) =>
                 OrderingTerm(expression: e.editedAt, mode: OrderingMode.desc),
-            (e) => OrderingTerm(expression: e.id, mode: OrderingMode.desc),
+            (e) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .get();
   }
 
   /// Streams chronological audit edits for a sale.
-  Stream<List<SaleEdit>> watchSaleEdits(int saleId) {
+  Stream<List<SaleEdit>> watchSaleEdits(String saleId) {
     return (_db.select(_db.saleEdits)
           ..where((e) => e.saleId.equals(saleId))
           ..orderBy([
             (e) =>
                 OrderingTerm(expression: e.editedAt, mode: OrderingMode.desc),
-            (e) => OrderingTerm(expression: e.id, mode: OrderingMode.desc),
+            (e) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .watch();
   }
 
-  /// Counts how many non-voided sales on a day have been edited.
+  /// Counts how many non-voided, non-deleted sales on a day have been edited.
   Future<int> getEditedSalesCountForDay(DateTime date) async {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
@@ -511,6 +684,7 @@ class SaleRepository {
                   s.createdAt.isBiggerOrEqualValue(start) &
                   s.createdAt.isSmallerOrEqualValue(end) &
                   s.voided.equals(false) &
+                  s.deletedAt.isNull() &
                   s.editCount.isBiggerThanValue(0),
             ))
             .get();
@@ -518,16 +692,17 @@ class SaleRepository {
     return result.length;
   }
 
-  /// Retrieves a sale by ID including its snapshotted items.
-  Future<CompletedSaleResult?> getSaleById(int saleId) async {
-    final sale = await (_db.select(
-      _db.sales,
-    )..where((s) => s.id.equals(saleId))).getSingleOrNull();
+  /// Retrieves a non-deleted sale by UUID including its non-deleted snapshotted items.
+  Future<CompletedSaleResult?> getSaleById(String saleId) async {
+    final sale =
+        await (_db.select(_db.sales)
+              ..where((s) => s.id.equals(saleId) & s.deletedAt.isNull()))
+            .getSingleOrNull();
     if (sale == null) return null;
 
     final items = await (_db.select(
       _db.saleItems,
-    )..where((i) => i.saleId.equals(saleId))).get();
+    )..where((i) => i.saleId.equals(saleId) & i.deletedAt.isNull())).get();
     final discount = sale.exactTotalCentavos > sale.chargedCentavos
         ? sale.exactTotalCentavos - sale.chargedCentavos
         : 0;
@@ -539,14 +714,13 @@ class SaleRepository {
     );
   }
 
-  /// Retrieves sales with details, optionally filtered by a specific calendar day or date range.
-  /// Performs a single batched query for line items to eliminate N+1 overhead.
+  /// Retrieves non-deleted sales with details, optionally filtered by date/range.
   Future<List<SaleWithDetails>> getSalesWithDetails({
     DateTime? dateFilter,
     DateTime? startDate,
     DateTime? endDate,
   }) async {
-    var query = _db.select(_db.sales);
+    var query = _db.select(_db.sales)..where((s) => s.deletedAt.isNull());
 
     if (dateFilter != null) {
       final start = _startOfDay(dateFilter);
@@ -579,9 +753,9 @@ class SaleRepository {
     final saleIds = sales.map((s) => s.id).toList();
     final allItems = await (_db.select(
       _db.saleItems,
-    )..where((i) => i.saleId.isIn(saleIds))).get();
+    )..where((i) => i.saleId.isIn(saleIds) & i.deletedAt.isNull())).get();
 
-    final itemsBySaleId = <int, List<SaleItem>>{};
+    final itemsBySaleId = <String, List<SaleItem>>{};
     for (final item in allItems) {
       itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
     }
@@ -591,13 +765,13 @@ class SaleRepository {
         .toList();
   }
 
-  /// Streams sales with details for real-time reactivity without N+1 queries.
+  /// Streams non-deleted sales with details for real-time reactivity without N+1 queries.
   Stream<List<SaleWithDetails>> watchSalesWithDetails({
     DateTime? dateFilter,
     DateTime? startDate,
     DateTime? endDate,
   }) {
-    var query = _db.select(_db.sales);
+    var query = _db.select(_db.sales)..where((s) => s.deletedAt.isNull());
 
     if (dateFilter != null) {
       final start = _startOfDay(dateFilter);
@@ -629,9 +803,9 @@ class SaleRepository {
       final saleIds = sales.map((s) => s.id).toList();
       final allItems = await (_db.select(
         _db.saleItems,
-      )..where((i) => i.saleId.isIn(saleIds))).get();
+      )..where((i) => i.saleId.isIn(saleIds) & i.deletedAt.isNull())).get();
 
-      final itemsBySaleId = <int, List<SaleItem>>{};
+      final itemsBySaleId = <String, List<SaleItem>>{};
       for (final item in allItems) {
         itemsBySaleId.putIfAbsent(item.saleId, () => []).add(item);
       }

@@ -574,7 +574,7 @@ class _EditSaleDialogState extends ConsumerState<EditSaleDialog> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Edit Sale #${widget.saleWithDetails.sale.id}',
+                        'Edit Sale #${formatShortId(widget.saleWithDetails.sale.id)}',
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w900,
                           color: AppTheme.primaryDark,
@@ -1042,8 +1042,8 @@ class _EditSaleDialogState extends ConsumerState<EditSaleDialog> {
 }
 
 class _EditableLine {
-  final int? originalItemId;
-  int productId;
+  final String? originalItemId;
+  String productId;
   String name;
   int grams;
   int pricePerKgCentavos;
@@ -1060,7 +1060,7 @@ class _EditableLine {
 }
 
 class _OriginalLineState {
-  final int productId;
+  final String productId;
   final int grams;
   final int pricePerKgCentavos;
 

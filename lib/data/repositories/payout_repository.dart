@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../database/app_database.dart';
+import '../database/outbox_writer.dart';
 
 /// Repository responsible for daily settlement payouts and settings management.
 class PayoutRepository {
@@ -22,7 +23,8 @@ class PayoutRepository {
               (p) =>
                   p.date.isBiggerOrEqualValue(start) &
                   p.date.isSmallerOrEqualValue(end) &
-                  p.locked.equals(true),
+                  p.locked.equals(true) &
+                  p.deletedAt.isNull(),
             ))
             .get();
 
@@ -37,7 +39,8 @@ class PayoutRepository {
     return (_db.select(_db.payouts)..where(
           (p) =>
               p.date.isBiggerOrEqualValue(start) &
-              p.date.isSmallerOrEqualValue(end),
+              p.date.isSmallerOrEqualValue(end) &
+              p.deletedAt.isNull(),
         ))
         .getSingleOrNull();
   }
@@ -50,7 +53,8 @@ class PayoutRepository {
     return (_db.select(_db.payouts)..where(
           (p) =>
               p.date.isBiggerOrEqualValue(start) &
-              p.date.isSmallerOrEqualValue(end),
+              p.date.isSmallerOrEqualValue(end) &
+              p.deletedAt.isNull(),
         ))
         .watchSingleOrNull();
   }
@@ -62,7 +66,9 @@ class PayoutRepository {
 
     return (_db.select(_db.payouts)..where(
           (p) =>
-              p.date.isBiggerOrEqualValue(s) & p.date.isSmallerOrEqualValue(e),
+              p.date.isBiggerOrEqualValue(s) &
+              p.date.isSmallerOrEqualValue(e) &
+              p.deletedAt.isNull(),
         ))
         .watch();
   }
@@ -74,7 +80,9 @@ class PayoutRepository {
 
     return (_db.select(_db.payouts)..where(
           (p) =>
-              p.date.isBiggerOrEqualValue(s) & p.date.isSmallerOrEqualValue(e),
+              p.date.isBiggerOrEqualValue(s) &
+              p.date.isSmallerOrEqualValue(e) &
+              p.deletedAt.isNull(),
         ))
         .get();
   }
@@ -88,57 +96,106 @@ class PayoutRepository {
   }) async {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
+    final nowUtc = DateTime.now().toUtc();
 
-    final existing =
-        await (_db.select(_db.payouts)..where(
-              (p) =>
-                  p.date.isBiggerOrEqualValue(start) &
-                  p.date.isSmallerOrEqualValue(end),
-            ))
-            .getSingleOrNull();
+    await _db.transaction(() async {
+      final existing =
+          await (_db.select(_db.payouts)..where(
+                (p) =>
+                    p.date.isBiggerOrEqualValue(start) &
+                    p.date.isSmallerOrEqualValue(end) &
+                    p.deletedAt.isNull(),
+              ))
+              .getSingleOrNull();
 
-    if (existing != null) {
-      if (existing.locked) {
-        throw StateError(
-          'Cannot modify locked payout for this date without unlocking it first.',
-        );
-      }
-      await (_db.update(
-        _db.payouts,
-      )..where((p) => p.id.equals(existing.id))).write(
-        PayoutsCompanion(
-          toParentsCentavos: Value(toParentsCentavos),
-          salaryCentavos: Value(salaryCentavos),
-          reserveCentavos: Value(reserveCentavos),
-          locked: const Value(true),
-        ),
-      );
-    } else {
-      await _db
-          .into(_db.payouts)
-          .insert(
-            PayoutsCompanion.insert(
-              date: date,
-              toParentsCentavos: toParentsCentavos,
-              salaryCentavos: salaryCentavos,
-              reserveCentavos: reserveCentavos,
-              locked: const Value(true),
-            ),
+      final Payout saved;
+      if (existing != null) {
+        if (existing.locked) {
+          throw StateError(
+            'Cannot modify locked payout for this date without unlocking it first.',
           );
-    }
+        }
+        await (_db.update(
+          _db.payouts,
+        )..where((p) => p.id.equals(existing.id))).write(
+          PayoutsCompanion(
+            toParentsCentavos: Value(toParentsCentavos),
+            salaryCentavos: Value(salaryCentavos),
+            reserveCentavos: Value(reserveCentavos),
+            locked: const Value(true),
+            updatedAt: Value(nowUtc),
+          ),
+        );
+        saved = await (_db.select(
+          _db.payouts,
+        )..where((p) => p.id.equals(existing.id))).getSingle();
+      } else {
+        saved = await _db
+            .into(_db.payouts)
+            .insertReturning(
+              PayoutsCompanion.insert(
+                date: date,
+                toParentsCentavos: toParentsCentavos,
+                salaryCentavos: salaryCentavos,
+                reserveCentavos: reserveCentavos,
+                locked: const Value(true),
+                updatedAt: Value(nowUtc),
+              ),
+            );
+      }
+
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'payouts',
+        entityId: saved.id,
+        payload: OutboxWriter.payoutPayload(saved),
+        baseUpdatedAt: nowUtc,
+      );
+    });
   }
 
   /// Unlocks a day payout so sales or expenses can be modified or recalculated.
   Future<void> unlockDay(DateTime date) async {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
+    final nowUtc = DateTime.now().toUtc();
 
-    await (_db.update(_db.payouts)..where(
-          (p) =>
-              p.date.isBiggerOrEqualValue(start) &
-              p.date.isSmallerOrEqualValue(end),
-        ))
-        .write(const PayoutsCompanion(locked: Value(false)));
+    await _db.transaction(() async {
+      final targets =
+          await (_db.select(_db.payouts)..where(
+                (p) =>
+                    p.date.isBiggerOrEqualValue(start) &
+                    p.date.isSmallerOrEqualValue(end) &
+                    p.deletedAt.isNull(),
+              ))
+              .get();
+      if (targets.isEmpty) return;
+
+      await (_db.update(_db.payouts)..where(
+            (p) =>
+                p.date.isBiggerOrEqualValue(start) &
+                p.date.isSmallerOrEqualValue(end) &
+                p.deletedAt.isNull(),
+          ))
+          .write(
+            PayoutsCompanion(
+              locked: const Value(false),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+
+      final outbox = OutboxWriter(_db);
+      for (final target in targets) {
+        final updated = await (_db.select(
+          _db.payouts,
+        )..where((p) => p.id.equals(target.id))).getSingle();
+        await outbox.enqueueUpsert(
+          entityType: 'payouts',
+          entityId: updated.id,
+          payload: OutboxWriter.payoutPayload(updated),
+          baseUpdatedAt: nowUtc,
+        );
+      }
+    });
   }
 
   /// Gets current system settings or seeds default if absent.
@@ -146,18 +203,26 @@ class PayoutRepository {
     final existing = await _db.select(_db.settings).getSingleOrNull();
     if (existing != null) return existing;
 
-    // Seed default settings: percent mode, 30% (3000 bps)
-    await _db
-        .into(_db.settings)
-        .insert(
-          const SettingsCompanion(
-            salaryMode: Value('percent'),
-            salaryPercentBasisPoints: Value(3000),
-            fixedDailySalaryCentavos: Value(0),
-          ),
-        );
-
-    return (_db.select(_db.settings)).getSingle();
+    final nowUtc = DateTime.now().toUtc();
+    return _db.transaction(() async {
+      final created = await _db
+          .into(_db.settings)
+          .insertReturning(
+            SettingsCompanion.insert(
+              salaryMode: const Value('percent'),
+              salaryPercentBasisPoints: const Value(3000),
+              fixedDailySalaryCentavos: const Value(0),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'settings',
+        entityId: created.id,
+        payload: OutboxWriter.settingsPayload(created),
+        baseUpdatedAt: nowUtc,
+      );
+      return created;
+    });
   }
 
   /// Streams current system settings.
@@ -169,7 +234,6 @@ class PayoutRepository {
           return setting;
         })
         .handleError((_) async* {
-          // In case table is initially empty, ensure row is created
           yield await getSettings();
         });
   }
@@ -181,14 +245,27 @@ class PayoutRepository {
     required int fixedDailySalaryCentavos,
   }) async {
     final current = await getSettings();
-    await (_db.update(
-      _db.settings,
-    )..where((s) => s.id.equals(current.id))).write(
-      SettingsCompanion(
-        salaryMode: Value(salaryMode),
-        salaryPercentBasisPoints: Value(salaryPercentBasisPoints),
-        fixedDailySalaryCentavos: Value(fixedDailySalaryCentavos),
-      ),
-    );
+    final nowUtc = DateTime.now().toUtc();
+    await _db.transaction(() async {
+      await (_db.update(
+        _db.settings,
+      )..where((s) => s.id.equals(current.id))).write(
+        SettingsCompanion(
+          salaryMode: Value(salaryMode),
+          salaryPercentBasisPoints: Value(salaryPercentBasisPoints),
+          fixedDailySalaryCentavos: Value(fixedDailySalaryCentavos),
+          updatedAt: Value(nowUtc),
+        ),
+      );
+      final updated = await (_db.select(
+        _db.settings,
+      )..where((s) => s.id.equals(current.id))).getSingle();
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'settings',
+        entityId: updated.id,
+        payload: OutboxWriter.settingsPayload(updated),
+        baseUpdatedAt: nowUtc,
+      );
+    });
   }
 }

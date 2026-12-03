@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../data/database/app_database.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/payout_providers.dart';
 import '../../providers/restock_providers.dart';
+import '../../providers/stock_batch_providers.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/capital_vs_gain_cards.dart';
+import '../products/add_stock_batch_dialog.dart';
 import '../summary/daily_summary_screen.dart';
 
 /// Screen managing produce restock funding and running repayment balance to parents.
@@ -153,18 +156,28 @@ class ParentsBalanceScreen extends ConsumerWidget {
           // This Week's Overview Card (To Parents & Salary)
           const SliverToBoxAdapter(child: _WeeklyOverviewCard()),
 
-          // Section Header
-          const SliverToBoxAdapter(
+          // Section Header + Add Variety Batch shortcut
+          SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Text(
-                'RESTOCK PURCHASE ENTRIES',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textSecondary,
-                  letterSpacing: 0.5,
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'RESTOCK PURCHASE ENTRIES',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textSecondary,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.layers_outlined, size: 16),
+                    label: const Text('Add Variety Batch'),
+                    onPressed: () => AddStockBatchDialog.show(context),
+                  ),
+                ],
               ),
             ),
           ),
@@ -265,6 +278,31 @@ class ParentsBalanceScreen extends ConsumerWidget {
                             ),
                             IconButton(
                               icon: const Icon(
+                                Icons.edit_outlined,
+                                color: AppTheme.primaryDark,
+                              ),
+                              tooltip: 'Edit Entry',
+                              onPressed: () async {
+                                final linkedBatch = await ref
+                                    .read(stockBatchRepositoryProvider)
+                                    .getBatchByRestockPurchaseId(item.id);
+                                if (!context.mounted) return;
+                                if (linkedBatch != null) {
+                                  await AddStockBatchDialog.show(
+                                    context,
+                                    existingBatch: linkedBatch,
+                                  );
+                                } else {
+                                  await _showRestockDialog(
+                                    context,
+                                    ref,
+                                    existing: item,
+                                  );
+                                }
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(
                                 Icons.delete_outline,
                                 color: Colors.grey,
                               ),
@@ -322,24 +360,32 @@ class ParentsBalanceScreen extends ConsumerWidget {
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add),
         label: const Text('Add Restock Purchase'),
-        onPressed: () => _showAddRestockDialog(context, ref),
+        onPressed: () => _showRestockDialog(context, ref),
       ),
     );
   }
 
-  static Future<void> _showAddRestockDialog(
+  static Future<void> _showRestockDialog(
     BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final amountController = TextEditingController();
-    final noteController = TextEditingController();
-    DateTime pickedDate = DateTime.now();
+    WidgetRef ref, {
+    RestockPurchase? existing,
+  }) async {
+    final isEditing = existing != null;
+    final amountController = TextEditingController(
+      text: isEditing ? formatCentavosToDecimal(existing.amountCentavos) : '',
+    );
+    final noteController = TextEditingController(
+      text: isEditing ? (existing.note ?? '') : '',
+    );
+    DateTime pickedDate = existing?.date ?? DateTime.now();
 
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
-          title: const Text('Add Restock Purchase'),
+          title: Text(
+            isEditing ? 'Edit Restock Purchase' : 'Add Restock Purchase',
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -404,21 +450,40 @@ class ParentsBalanceScreen extends ConsumerWidget {
                   return;
                 }
 
-                await ref
-                    .read(restockRepositoryProvider)
-                    .addRestockPurchase(
+                try {
+                  final repo = ref.read(restockRepositoryProvider);
+                  final note = noteController.text.trim().isNotEmpty
+                      ? noteController.text.trim()
+                      : null;
+                  if (isEditing) {
+                    await repo.updateRestockPurchase(
+                      id: existing.id,
+                      amountCentavos: centavos,
+                      note: note,
+                    );
+                  } else {
+                    await repo.addRestockPurchase(
                       date: pickedDate,
                       amountCentavos: centavos,
-                      note: noteController.text.trim().isNotEmpty
-                          ? noteController.text.trim()
-                          : null,
+                      note: note,
                     );
+                  }
 
-                if (ctx.mounted) {
-                  Navigator.of(ctx).pop();
+                  if (ctx.mounted) {
+                    Navigator.of(ctx).pop();
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppTheme.accentRed,
+                        content: Text('$e'),
+                      ),
+                    );
+                  }
                 }
               },
-              child: const Text('Save Purchase'),
+              child: Text(isEditing ? 'Save Changes' : 'Save Purchase'),
             ),
           ],
         ),

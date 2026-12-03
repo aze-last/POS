@@ -1,13 +1,40 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:pos/data/database/app_database.dart';
 import 'package:pos/data/repositories/payout_repository.dart';
 import 'package:pos/data/services/backup_service.dart';
+import 'package:pos/data/services/laravel_api_client.dart';
+import 'package:pos/data/services/sync_config_service.dart';
 import 'package:pos/presentation/providers/backup_providers.dart';
 import 'package:pos/presentation/providers/database_provider.dart';
+import 'package:pos/presentation/providers/sync_providers.dart';
 import 'package:pos/presentation/screens/settings/settings_screen.dart';
+
+class _TestPrefsStore implements SyncPrefsStore {
+  final Map<String, String> _map = {};
+  @override
+  Future<String?> getString(String key) async => _map[key];
+  @override
+  Future<void> setString(String key, String value) async => _map[key] = value;
+  @override
+  Future<void> remove(String key) async => _map.remove(key);
+}
+
+class _TestTokenStore implements SecureTokenStore {
+  String? token;
+  @override
+  Future<String?> readToken() async => token;
+  @override
+  Future<void> writeToken(String t) async => token = t;
+  @override
+  Future<void> deleteToken() async => token = null;
+}
 
 class TestBackupService extends BackupService {
   DateTime? lastBackup;
@@ -241,9 +268,153 @@ void main() {
 
         expect(find.text('Multi-Device Sync'), findsOneWidget);
         expect(
-          find.text('Offline only. Credentials not configured.'),
+          find.text('Offline only. Sync server not configured.'),
           findsOneWidget,
         );
+        expect(find.text('Configure Sync Server'), findsOneWidget);
+
+        await cleanUpWidget(tester);
+      },
+    );
+
+    testWidgets(
+      'configures API base URL at runtime, creates account, and triggers full re-upload recovery',
+      (tester) async {
+        final prefs = _TestPrefsStore();
+        final tokens = _TestTokenStore();
+        final configService = SyncConfigService(
+          prefsStore: prefs,
+          tokenStore: tokens,
+        );
+        bool pushCalled = false;
+
+        final mockHttp = MockClient((request) async {
+          if (request.url.path == '/api/v1/health') {
+            return http.Response(
+              jsonEncode({
+                'status': 'ok',
+                'server_instance_id': 'srv-fresh-1',
+                'api_version': '1',
+                'has_users': false,
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/v1/auth/register') {
+            return http.Response(
+              jsonEncode({
+                'token': '1|new-sanctum-token',
+                'server_instance_id': 'srv-fresh-1',
+                'user': {
+                  'uuid': 'u-1',
+                  'email': 'stall@example.com',
+                  'name': 'Stall Owner',
+                },
+              }),
+              201,
+            );
+          }
+          if (request.url.path == '/api/v1/sync/push') {
+            pushCalled = true;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final muts = (body['mutations'] as List)
+                .cast<Map<String, dynamic>>();
+            return http.Response(
+              jsonEncode({
+                'server_instance_id': 'srv-fresh-1',
+                'server_seq': 7,
+                'results': [
+                  for (final m in muts)
+                    {
+                      'client_mutation_id': m['client_mutation_id'],
+                      'entity_type': m['entity_type'],
+                      'entity_id': m['entity_id'],
+                      'status': 'applied',
+                    },
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/v1/sync/pull') {
+            return http.Response(
+              jsonEncode({
+                'server_instance_id': 'srv-fresh-1',
+                'next_seq': 7,
+                'has_more': false,
+                'changes': [],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              databaseProvider.overrideWithValue(db),
+              backupServiceProvider.overrideWithValue(testBackupService),
+              syncConfigServiceProvider.overrideWithValue(configService),
+              laravelApiClientProvider.overrideWithValue(
+                LaravelApiClient(httpClient: mockHttp),
+              ),
+            ],
+            child: const MaterialApp(home: SettingsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Configure Server URL at runtime
+        await tester.scrollUntilVisible(
+          find.text('Configure Sync Server'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Configure Sync Server'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('sync_url_field')),
+          'https://pos-api.example.com',
+        );
+        await tester.tap(find.text('Test & Save'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Create Account'), findsOneWidget);
+
+        // 2. Create Account on fresh server
+        await tester.tap(find.text('Create Account'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('sync_name_field')),
+          'Stall Owner',
+        );
+        await tester.enterText(
+          find.byKey(const Key('sync_email_field')),
+          'stall@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const Key('sync_password_field')),
+          'password123',
+        );
+        await tester.tap(find.widgetWithText(FilledButton, 'Create Account'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Sync Now'), findsOneWidget);
+        expect(find.text('Re-upload All Data'), findsOneWidget);
+        expect(tokens.token, equals('1|new-sanctum-token'));
+
+        // 3. Re-upload All Data
+        await tester.tap(find.text('Re-upload All Data'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Re-upload All Local Data?'), findsOneWidget);
+        await tester.tap(find.text('Upload All'));
+        await tester.pumpAndSettle();
+
+        expect(pushCalled, isTrue);
 
         await cleanUpWidget(tester);
       },

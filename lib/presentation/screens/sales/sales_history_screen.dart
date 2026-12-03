@@ -604,7 +604,7 @@ class _SaleCard extends ConsumerWidget {
                       runSpacing: 4,
                       children: [
                         Text(
-                          'Sale #${sale.id}',
+                          'Sale #${formatShortId(sale.id)}',
                           style: TextStyle(
                             fontWeight: FontWeight.w900,
                             fontSize: 15,

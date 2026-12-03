@@ -110,3 +110,10 @@ String formatBasisPointsPercent(int basisPoints, {bool includePlus = false}) {
   final sign = basisPoints < 0 ? '-' : (includePlus ? '+' : '');
   return '$sign$whole.$frac%';
 }
+
+/// Formats a UUID primary key into a short uppercase display code (first 8 chars).
+String formatShortId(String id) {
+  final clean = id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+  if (clean.isEmpty) return '0';
+  return (clean.length > 8 ? clean.substring(0, 8) : clean).toUpperCase();
+}

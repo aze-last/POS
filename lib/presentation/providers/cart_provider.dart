@@ -8,7 +8,7 @@ import '../../domain/utils/formatters.dart';
 /// Single item line in the cart.
 class CartLine {
   final String id;
-  final int productId;
+  final String productId;
   final String productName;
   final Weight weight;
   final int pricePerKgCentavos;
@@ -55,7 +55,7 @@ class CartLine {
 
   factory CartLine.fromJson(Map<String, dynamic> json) => CartLine(
     id: json['id'] as String,
-    productId: json['productId'] as int,
+    productId: json['productId'].toString(),
     productName: json['productName'] as String,
     weight: Weight.fromGrams(json['grams'] as int),
     pricePerKgCentavos: json['pricePerKgCentavos'] as int,

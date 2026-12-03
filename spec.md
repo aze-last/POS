@@ -4,11 +4,11 @@ Baseline for the AI coder and the code reviewer. If code contradicts this file, 
 
 ## 1. Scope
 
-- Single-user / paired-device Android app (Flutter/Dart), portrait only, English UI.
-- Offline-first. The app functions 100% offline at the market stall. Network activity is strictly limited to:
+- Single-user / multi-device Android app (Flutter/Dart), portrait only, English UI.
+- Offline-first. Local SQLite (Drift) handles 100% of reads and writes at the market stall. Network activity is strictly limited to:
   1. Checking for and downloading app updates from public GitHub Releases over unauthenticated HTTPS.
-  2. Multi-device cloud sync (Step 9) over HTTPS via Supabase REST/Realtime APIs using compile-time public credentials (`--dart-define-from-file=.env` with project URL and `SUPABASE_ANON_KEY`/publishable key).
-- Security & Secrets: No secrets, admin tokens, or Postgres connection strings in the repo or client. All Supabase tables enforce Row Level Security (RLS). Secret keys (`sb_secret_`, `service_role`) are strictly prohibited and rejected by `SupabaseConfig`.
+  2. Optional offline-first cloud sync (Step 9) to a **Laravel REST API backed by MySQL** over a **runtime-configurable API base URL** (changeable in Settings without reinstalling the APK), authenticated per user via Laravel Sanctum Bearer tokens. The backend server may be offline overnight (e.g., 10pm–8am) and may be wiped or replaced entirely without disrupting local POS operations.
+- Security & Secrets: Zero DB credentials, DB passwords, Laravel `APP_KEY`, or admin/service keys anywhere in Flutter code, `--dart-define`, APK builds, or Git. Only the public/user-entered API base URL and the signed-in user's runtime Sanctum token (stored on-device in `flutter_secure_storage`) exist on the client. All authorization, record ownership (`user_id` derived exclusively from the verified token), input validation, and business invariants are enforced server-side.
 - Products are sold BY THE KILO ONLY.
 - Starter products: Cardava, Binanggay, Tundan, Sab-a, Mundo, Lube. User can add, edit, archive, and reorder later.
 - Used one-handed at a market stall: large touch targets, high contrast, readable in sunlight.
@@ -38,28 +38,43 @@ Baseline for the AI coder and the code reviewer. If code contradicts this file, 
 
 ## 4. Data model
 
+All domain tables use **RFC-4122 UUID (`TEXT`) primary keys (`id`)** generated on-device so records created offline never collide across devices or on full re-upload to a new server. Mutable synced tables include UTC timestamps `updated_at` and `deleted_at` (soft-delete tombstone).
+
 ```
-products(id, name, default_price_centavos, capital_centavos, sort_order, archived, image_path?)
-capital_history(id, product_id, old_centavos, new_centavos, changed_at)
+products(id, name, default_price_centavos, capital_centavos, sort_order, archived,
+         image_path?, image_hash?, updated_at, deleted_at?)
+capital_history(id, product_id, old_centavos, new_centavos, changed_at, updated_at)
+stock_batches(id, product_id, date, initial_grams, remaining_grams,
+              cost_per_kg_centavos, total_cost_centavos, supplier_note?,
+              restock_purchase_id?, updated_at, deleted_at?)
 sales(id, created_at, exact_total_centavos, charged_centavos, paid_centavos,
-      change_centavos, voided, edited_at?, edit_count)
+      change_centavos, voided, edited_at?, edit_count, updated_at, deleted_at?)
 sale_items(id, sale_id, product_id, product_name_snapshot, grams,
-           price_per_kg_centavos, capital_per_kg_centavos)
+           price_per_kg_centavos, capital_per_kg_centavos, updated_at, deleted_at?)
 sale_edits(id, sale_id, edited_at, before_json, after_json, reason?)
 expenses(id, date, type, amount_centavos, note, product_id?, grams?,
-         capital_per_kg_centavos?)       -- type: transport | spoilage | other
-restock_purchases(id, date, amount_centavos, note)
-payouts(id, date, to_parents_centavos, salary_centavos, reserve_centavos, locked)
-settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
+         capital_per_kg_centavos?, updated_at, deleted_at?)  -- type: transport | spoilage | other
+restock_purchases(id, date, amount_centavos, note, updated_at, deleted_at?)
+payouts(id, date, to_parents_centavos, salary_centavos, reserve_centavos, locked,
+        updated_at, deleted_at?)
+settings(id, salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos,
+         updated_at)
+
+-- Local sync engine tables (device-only, never pushed verbatim as domain entities)
+outbox_items(id, client_mutation_id, entity_type, entity_id, op, payload_json,
+             base_updated_at?, status, attempt_count, last_error?, next_retry_at?,
+             created_at)
+sync_states(id, last_server_seq, server_instance_id?, last_synced_at?,
+            last_sync_status, last_error_message?)
 ```
 
-- Products with sales or expenses are soft-archived (never hard-deleted) to protect historical sales and audit trails. Products with zero sales and zero expenses (e.g. unneeded seeded starter varieties) may be permanently deleted.
+- **Soft-delete & archive invariant**: Products with sales, stock batches, or expenses are soft-archived (`archived = true`). Deletions of any synced/syncable row (`expenses`, `restock_purchases`, `stock_batches`, `sale_items`, `products`) set `deleted_at` + `updated_at` rather than hard-deleting SQLite rows so tombstones sync cleanly to MySQL and sibling devices.
+- **Sale edits & `sale_items` identity**: When editing a sale (`editSale`), unchanged/retained lines keep or deterministically track UUIDs, newly added lines get new UUIDs, and removed lines are soft-deleted (`deleted_at = nowUtc()`) rather than wiped by SQL `DELETE`. `sale_edits` (`before_json` and `after_json`) stores UUID `id` and `product_id` values (plus integer centavos/grams) and remains strictly **immutable and append-only** (no UI or API path can update or delete `sale_edits`).
 - Every sale item SNAPSHOTS price and capital at sale time. Past profit is never recomputed from current capital.
-- Sale edits: `sale_edits` is an immutable, append-only audit trail recording `before_json` and `after_json` for header and all lines in integer centavos and grams. No UI path can delete edit history.
 - Line unchanged in product on edit KEEPS its original `capital_per_kg_centavos` snapshot. Lines with a changed product or newly added lines snapshot CURRENT catalog capital.
 - Spoilage expense: amount_centavos = round_half_up(capital_per_kg * grams / 1000), with product_id, grams, and capital snapshot stored.
-- Use DB transactions for multi-row writes (sale + items, sale update + items + sale_edits, payout + lock).
-- Index on `sales.created_at`, `expenses.date`, `sale_edits.sale_id`.
+- Use DB transactions for multi-row writes (sale + items + outbox, sale update + items + `sale_edits` + outbox, payout + lock + outbox). Every local repository mutation MUST enqueue its corresponding `outbox_items` record(s) (with a unique `client_mutation_id` UUID) inside the **same SQLite transaction** as the domain write.
+- Index on `sales.created_at`, `expenses.date`, `sale_edits.sale_id`, `outbox_items(status, next_retry_at, created_at)`, and `deleted_at` where queried.
 
 ## 5. Screens and behavior
 
@@ -77,8 +92,14 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 - Add, edit, archive, restore, drag-reorder, and delete variety (prominent "Delete Variety" in edit dialog; permanent delete for unreferenced items in archived tab).
 - Fields: name (unique among active), default price/kg, capital/kg, optional product photo (camera capture or gallery pick, compressed and saved to local app documents directory).
 - Product photo thumbnail displayed in active catalog and archived lists.
-- Multi-device photo sync: Product photos synchronize across devices via the sync engine (compact compressed JPEG bytes decoded and cached into local storage on receiving devices, ensuring photos are 100% offline-available on all paired phones).
+- Multi-device photo sync: Product photos synchronize across devices via dedicated Laravel binary image upload/download endpoints (`POST/GET /api/v1/products/{uuid}/image`) keyed by `image_hash` (SHA-256) and cached into local app storage (`product_images/`), avoiding bloated inline base64 payloads in JSON sync while keeping photos 100% offline-available.
 - Capital is shown prominently in the list: "Capital: P__/kg".
+- **Supplier Stock Batches & Weighted-Average Capital**:
+  - Users can log, edit, and delete supplier stock batches per variety (Weight in kg/g + either Cost/kg or Total Paid, plus optional supplier note), with locked-day protection on edits and deletes.
+  - Editing a batch updates `initial_grams`, adjusts `remaining_grams` by the weight delta (clamped `>= 0`), updates the linked `restock_purchases` entry in the same transaction, and recomputes the variety's weighted-average `capital_centavos`.
+  - Adding a batch automatically creates a linked `restock_purchases` entry in the same transaction so Restock Capital Recovery always reflects supplier purchases without double entry.
+  - Active batches (`remaining_grams > 0`) pool into the variety's **Weighted-Average Capital/kg**, automatically updating `products.capital_centavos` and recording `capital_history`.
+  - Sales and spoilage deduct grams proportionally across active batches; voiding sales, deleting spoilage, or editing sales restores/adjusts batch grams cleanly. If no active batch stock remains (`0 g`), sales continue uninterrupted using the variety's current `capital_centavos`.
 - Capital edits write a capital_history row. Per-product history view. Latest = active.
 - Confirm before archive.
 
@@ -133,11 +154,15 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 - Top **Restock Capital vs Gain & Recovery** card: shows Total Restock Capital Spent, Total Sales Collected (and Cash After Operational Expenses), Capital Recovery % progress bar (remaining to break even or surplus above restock), and Cumulative Net Gain (`Sales - Sold Capital - Spoilage - Other Expenses`).
 - Running ledger view: total restock spend (`restock_purchases`), total returned to parents (locked payouts), outstanding balance = restock spend - returned.
 - Weekly overview card: highlights this week's **Capital Sold** & **Net Gain** alongside a secondary line for Amount to Parents & Salary, with a quick shortcut to Weekly Summary.
-- Manual entry for restock purchases.
+- Manual entry, edit, and delete for restock purchases (locked-day protected; editing a batch-linked restock entry opens the linked batch editor so stock and ledger stay synchronized).
 
 ### 5.7 Settings
 - Salary mode (percent | fixed), percent (default 30%, editable, stored as basis points), fixed daily salary.
 - Backup export/import entry points.
+- **Cloud Sync (Laravel + MySQL)**:
+  - Editable API Base URL (persisted on-device, validated + tested via `/api/v1/health` without reinstalling the APK).
+  - Account Sign-In / Register / Sign-Out (per-user Sanctum token stored in `flutter_secure_storage`).
+  - Live pending outbox count, last sync status, manual `"Sync Now"`, and `"Re-upload All Local Data"` recovery action when connecting to an empty or replaced server.
 
 ## 6. Payout logic (per selected day, all integer centavos, voided sales excluded)
 
@@ -196,16 +221,28 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - `net_gain = sales - capital_sold - spoilage - other_expenses`
 - Formatted via single shared helper `formatBasisPointsPercent` in `lib/domain/utils/formatters.dart`.
 
+### 6.3 Supplier Batch Weighted-Average & Depletion Logic (Pure Dart, Integer Only)
+- **Weighted-Average Capital/kg** across active batches (`remaining_grams > 0`):
+  - $\text{batch\_value}_i = \text{round\_half\_up}(\text{cost\_per\_kg}_i \times \text{remaining\_grams}_i / 1000)$
+  - $\text{weighted\_avg\_per\_kg} = \text{round\_half\_up}\left(\frac{\sum \text{batch\_value}_i \times 1000}{\sum \text{remaining\_grams}_i}\right)$
+  - Returns `null` when $\sum \text{remaining\_grams}_i = 0$ (variety keeps its existing `capital_centavos`).
+- **Total Paid ↔ Cost/kg**:
+  - From Cost/kg + grams: `total_cost = round_half_up(cost_per_kg * grams / 1000)`
+  - From Total Paid + grams: `cost_per_kg = round_half_up(total_cost * 1000 / grams)`
+- **Proportional Batch Depletion & Restoration**:
+  - Deducting `grams` across active batches uses Largest-Remainder allocation proportional to `remaining_grams` (clamped at `0`, preserving the active mix ratio until depleted).
+  - Restoring `grams` (void/delete spoilage) uses Largest-Remainder allocation proportional to headroom (`initial_grams - remaining_grams`).
+
 ## 7. Backup & In-App Updates
 
 ### 7.1 Offline Backup (required)
-- Export ALL tables to one JSON file through the Android share sheet. Include a `schema_version` (schema version 3 includes `image_path` on products).
+- Export ALL tables to one JSON file through the Android share sheet. Include a `schema_version` (`schema_version = 5` uses UUID primary keys and includes `updated_at` and `deleted_at`; v4 includes `stock_batches`; v3 includes `image_path`; restore remains backward-compatible with v1–v4 backups).
 - Import/restore from that file with validation. Warn that it replaces current data. Confirm first.
 - Reminder nudge to export weekly (in-app banner, no network).
 - Local data loss on phone loss or reset is the main risk of this app. Do not remove backup.
 
 ### 7.2 In-App Updates & Releases
-- **Scope & Transport**: The ONLY network call allowed in the entire app is unauthenticated HTTPS to public GitHub Releases (`api.github.com/repos/{owner}/{repo}/releases/latest`). No API keys, tokens, or credentials anywhere.
+- **Scope & Transport**: App update checks use unauthenticated HTTPS to public GitHub Releases (`api.github.com/repos/{owner}/{repo}/releases/latest`). No API keys, tokens, or credentials anywhere. (Cloud sync traffic is strictly governed by Section 7.3.)
 - **Trigger & Cadence**: Auto-check runs on app start throttled to at most once per 24 hours (persisted metadata). Manual "Check for updates" in Settings runs immediately on demand.
 - **Version Evaluation**: Compares release tag (`vX.Y.Z`) against installed version using strict semver (`1.0.10 > 1.0.9`). Drafts, pre-releases, malformed tags, and older versions are strictly ignored (no downgrades).
 - **Presentation Rule**: Never interrupt an ongoing sale. If the POS cart has items, display a non-blocking dismissible top banner. If the cart is empty, display an update modal dialog showing version comparison and release notes.
@@ -223,6 +260,31 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - Inform the user that Android will show its own system confirmation dialog.
   - Cached update APKs are cleaned up on app launch.
 
+### 7.3 Cloud Sync (Laravel API + MySQL, Offline-First)
+- **Transport & Runtime Configuration**:
+  - Sync communicates over HTTPS (`{api_base_url}/api/v1/...`) with a self-hosted **Laravel REST API backed by MySQL**.
+  - `api_base_url` is configured at runtime in **Settings -> Cloud Sync** (persisted locally via `shared_preferences`), never hardcoded as an immutable compile-time constant, and never requires reinstalling the APK to switch servers.
+  - Changing the base URL pings `GET /api/v1/health` (`{ status, server_instance_id, api_version, has_users }`) before saving.
+- **Authentication, Ownership & Server Validation**:
+  - Per-user authentication via `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, and `POST /api/v1/auth/logout` issuing Laravel Sanctum personal access Bearer tokens (`device_id` scoped).
+  - Client stores only the signed-in user's Sanctum token in `flutter_secure_storage` plus non-secret local metadata (`user_uuid`, `user_email`, `device_id`, `server_instance_id`). Zero DB passwords, DB hosts, `APP_KEY`, or admin keys exist in Flutter code, APK builds, or Git.
+  - Server assigns `user_id = $request->user()->id` strictly from the verified Sanctum token (never trusting client-supplied `user_id`), scopes all reads/writes per user, validates UUIDs, positive prices/capitals, integer-only centavos/grams, append-only `sale_edits`, and locked-day constraints.
+- **Pending-Sync Outbox & Safe Idempotent Retries**:
+  - All repository writes commit domain changes and enqueue `outbox_items` (with a unique `client_mutation_id` UUID) inside the **same SQLite transaction** in topological FK order (`products` -> `restock_purchases` -> `stock_batches` -> `capital_history` -> `sales` -> `sale_items` -> `sale_edits` -> `expenses` -> `payouts` -> `settings`).
+  - `POST /api/v1/sync/push` sends pending outbox batches idempotently. Laravel records `(user_id, client_mutation_id)` in a `sync_mutations` idempotency table and upserts by client-generated UUID PKs so retries after network drops (including 10pm–8am server downtime or mid-response timeouts) never duplicate sales, `sale_edits`, or stock deductions.
+  - Local `outbox_items` entries are deleted only after explicit server acknowledgment (`applied` | `duplicate_ignored`). During server downtime (10pm–8am), failed pushes back off exponentially with jitter without interrupting offline stall sales.
+- **Incremental Pull, Conflict Rules & Deletions**:
+  - `GET /api/v1/sync/pull?since_seq={last_server_seq}&limit=200` uses a **server-assigned monotonic `server_seq` cursor** stored in `sync_states` (never client `DateTime.now()`).
+  - **Deletions**: Mutable domain rows (`products`, `sale_items`, `expenses`, `restock_purchases`, `stock_batches`, `sales`, `payouts`) use soft-delete `deleted_at` tombstones instead of hard deletes so deletions replicate across devices.
+  - **Conflict rules**:
+    - `sale_edits` and `capital_history` are **immutable and append-only** (union merge by UUID; concurrent edits across devices preserve every audit row).
+    - Mutable tables resolve conflicts by **Last-Write-Wins (LWW)** on UTC `updated_at` (with `device_id` tie-breaker). Pulls must not blindly overwrite a local row that has newer unpushed `outbox_items` (`local.updated_at > remote.updated_at`).
+    - Locked payout day guard remains enforced locally (`SaleRepository.isDayLocked` blocks edit/void until Reopen even for synced sales/payouts).
+- **Empty / Replaced Server Recovery (Full Re-Upload)**:
+  - If the server is wiped or replaced (`server_instance_id` mismatch or wiped-server `401`), **no local SQLite data is deleted** and POS continues functioning offline.
+  - Settings prompts the user to update the Server URL (if needed) and re-create/sign into their account (`/auth/register` or `/auth/login`).
+  - Once authenticated, the user can run **Upload All Local Data to Server** (`reuploadAllLocalData()`), which resets `last_server_seq = 0`, updates `server_instance_id`, enqueues every local row (including soft-delete tombstones and product photos) in FK dependency order, and pushes all batches so Laravel attaches the recreated account's `user_id` server-side and restores full server state cleanly.
+
 ## 8. Validation rules & Recalculation on Save
 
 - No negative or empty numeric inputs. No 0 g lines. g in 0-999.
@@ -234,7 +296,7 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
   - A sale must retain at least 1 line (removing the last remaining line is blocked; user must use Void instead).
   - Save button is disabled until at least one field/line has changed from the original, and all validation passes.
   - Cancel/back with unsaved changes prompts "Discard changes?".
-  - Multi-row write (updating `sales`, deleting/inserting `sale_items`, inserting `sale_edits`) executes strictly in ONE database transaction. If any part fails, nothing changes.
+  - Multi-row write (updating `sales`, preserving/updating/soft-deleting `sale_items`, inserting `sale_edits`, and enqueuing `outbox_items`) executes strictly in ONE database transaction. If any part fails, nothing changes.
 - **Recalculation on Save (Pure Dart Domain Layer, Integer Centavos Only)**:
   - Line value: `round_half_up(price_per_kg * grams / 1000)`.
   - Exact total: sum of all line values.
@@ -282,15 +344,17 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 ## 10. Reviewer checklist
 
 - [ ] No `double`/`float` for money or weight anywhere.
-- [ ] No secrets or API tokens in repo; network calls strictly limited to unauthenticated GitHub Releases update checks and downloads over HTTPS.
+- [ ] No DB credentials, DB passwords, `APP_KEY`, or admin keys in Flutter code, `--dart-define`, APK, or Git; GitHub update checks stay unauthenticated HTTPS, and Cloud Sync uses only a runtime API base URL + per-user Sanctum token in `flutter_secure_storage`.
 - [ ] Single money formatter and single rounding function.
 - [ ] Snapshots stored on sale items and spoilage; no profit recomputed from live capital.
 - [ ] Voided sales excluded from every total.
-- [ ] DB writes that touch multiple rows use transactions.
+- [ ] DB writes that touch multiple rows (including transactional `outbox_items` enqueues) use transactions.
+- [ ] All domain tables use UUID (`TEXT`) primary keys; synced deletions use `deleted_at` tombstones (no hard deletes).
+- [ ] Sync retries are idempotent (`client_mutation_id` + UUID PKs); pull uses monotonic `server_seq` cursor and enforces LWW + append-only `sale_edits`/`capital_history`.
 - [ ] Domain layer has no Flutter imports and has tests.
 - [ ] Destructive actions have confirmation.
 - [ ] Locked payout days cannot be silently modified.
-- [ ] Backup includes every table and a schema version.
+- [ ] Backup includes every table (UUIDs, `updated_at`, `deleted_at`) and a schema version.
 - [ ] In-app updates verify SHA-256 checksum and host allowlist before installing.
 - [ ] Edit reuses existing domain money functions, no duplicated math.
 - [ ] Every edit writes a sale_edits row in the same transaction.
@@ -307,7 +371,7 @@ settings(salary_mode, salary_percent_basis_points, fixed_daily_salary_centavos)
 6. Backup/restore.
 7. Update checker, in-app update install, release workflow, and AGENTS.md.
 8. Edit sale from Sales History with audit trail (`sale_edits`), capital snapshot preservation, locked day guard/banner, backup v2, and tests.
-9. Multi-device Supabase sync.
+9. Multi-device offline-first cloud sync via Laravel API + MySQL (UUID PKs, transactional outbox, Sanctum auth, LWW + append-only conflict handling, runtime API URL, and empty-server re-upload).
 
 Stop after each step for manual testing. Do not start a step before the previous one passes tests.
 
@@ -316,4 +380,4 @@ Stop after each step for manual testing. Do not start a step before the previous
 - Cash only. Utang is blocked in v1. [assumption]
 - Parents are repaid capital of sold items plus spoilage before salary. [assumption]
 - Salary default is 30% of net profit. [placeholder]
-- Multi-device sync: offline-first with Supabase cloud sync (Step 9).
+- Multi-device sync: offline-first Laravel REST API backed by MySQL, resilient to 10pm–8am server downtime and full server replacement (Step 9).

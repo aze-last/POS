@@ -339,8 +339,68 @@
 
 ---
 
+### Phase 11 — Supplier Stock Batches & Weighted-Average Capital [COMPLETED - GREEN]
+- **Phase Goal**: Allow logging supplier stock batches (weight + cost/kg or total cost) per banana variety, automatically compute weighted-average `capital_centavos`, auto-record linked `restock_purchases` for Capital Recovery, and proportionally deplete/restore batch weights on sales, voids, edits, and spoilage.
+
+#### T11.1: Pure Dart `BatchCostCalculator` & Unit Tests (RED -> GREEN) [DONE]
+- **Surface**: `lib/domain/services/batch_cost_calculator.dart`, `test/domain/batch_cost_calculator_test.dart`
+- **Test (RED first)**: Unit tests for `20 kg @ P16/kg + 80 kg @ P15/kg -> P15.20/kg`, cost/kg from total paid rounding, proportional largest-remainder deduction preserving mix ratio, depletion clamping to zero, and proportional restoration up to `initialGrams`.
+- **Gate**: Pure Dart (zero Flutter imports, zero `double`/`float`), all domain unit tests GREEN. Passed.
+
+#### T11.2: Drift Schema v5 (`StockBatches`), Migration & Backup v4 [DONE]
+- **Surface**: `lib/data/database/tables.dart`, `lib/data/database/app_database.dart`, `lib/data/database/app_database.g.dart`, `lib/data/services/backup_service.dart`, `test/data/migration_test.dart`, `test/data/backup_service_test.dart`
+- **Test (RED first)**: Verify migration from v1–v4 to v5 preserves data and creates `stock_batches`; verify Backup v4 round-trip includes `stock_batches` and stays backward compatible with v1–v3 backups.
+- **Gate**: `build_runner` clean, migration and backup tests GREEN. Passed.
+
+#### T11.3: `StockBatchRepository`, Providers & Sale/Expense/Restock Integration [DONE]
+- **Surface**: `lib/data/repositories/stock_batch_repository.dart`, `lib/data/repositories/sale_repository.dart`, `lib/data/repositories/expense_repository.dart`, `lib/data/repositories/restock_repository.dart`, `lib/data/repositories/product_repository.dart`, `lib/presentation/providers/stock_batch_providers.dart`, `test/data/stock_batch_repository_test.dart`
+- **Test (RED first)**: Verify adding batches auto-creates linked `restock_purchases` and updates weighted-average `products.capitalCentavos` + `capital_history`; sale depletes batches proportionally; void/spoilage-delete restores; batch deletion removes linked restock purchase and enforces locked-day guard.
+- **Gate**: Repository & integration tests GREEN. Passed.
+
+#### T11.4: Supplier Batch UI (`StockBatchesSheet`, `AddStockBatchDialog`, `ProductsScreen`, `ParentsBalanceScreen`) [DONE]
+- **Surface**: `lib/presentation/screens/products/stock_batches_sheet.dart`, `lib/presentation/screens/products/add_stock_batch_dialog.dart`, `lib/presentation/screens/products/products_screen.dart`, `lib/presentation/screens/parents/parents_balance_screen.dart`, `test/presentation/products_screen_test.dart`, `test/presentation/parents_balance_screen_test.dart`
+- **Test (RED first)**: Verify adding mixed-price supplier batches from Products or Parents' Balance updates variety weighted-average capital, stock badge, and Restock Capital Recovery.
+- **Gate**: Widget tests, `diff-scan.ps1`, and full `flutter test` GREEN. Passed.
+
+#### T11.5: Edit Stock Batches & Restock Purchases [DONE]
+- **Surface**: `lib/data/repositories/stock_batch_repository.dart`, `lib/data/repositories/restock_repository.dart`, `lib/presentation/screens/products/add_stock_batch_dialog.dart`, `lib/presentation/screens/products/stock_batches_sheet.dart`, `lib/presentation/screens/parents/parents_balance_screen.dart`, `test/data/stock_batch_repository_test.dart`, `test/data/restock_repository_test.dart`, `test/presentation/products_screen_test.dart`, `test/presentation/parents_balance_screen_test.dart`
+- **Test (RED first)**: Verify editing a batch adjusts `remainingGrams`, updates linked `restock_purchases`, recomputes weighted-average `capitalCentavos`, and blocks on locked days; verify editing manual and batch-linked entries in `ParentsBalanceScreen` and `StockBatchesSheet`.
+- **Gate**: Repository & widget tests, `diff-scan.ps1`, and full `flutter test` GREEN. Passed.
+
+---
+
+### Phase 12 — Offline-First Laravel + MySQL Sync Migration & Hardening [COMPLETED - GREEN]
+- **Phase Goal**: Remove Supabase coupling completely and migrate Banana POS to true UUID primary keys, transactional outbox queueing, soft-deletes, per-user Sanctum token auth, runtime-configurable Laravel API base URL, LWW + append-only conflict handling (`server_seq`), 10pm–8am downtime resilience, and full empty-server re-upload recovery.
+
+#### T12.1: Spec & Architecture Contract Update [DONE]
+- **Surface**: `spec.md`, `AGENTS.md`, `PLAN.md`
+- **Details**: Update Section 1, Section 4, Section 5.2, Section 5.7, Section 7.1–7.3, Section 8, Section 10–12 in `spec.md` and Sections 1, 3, 4, 8, 10, 11 in `AGENTS.md` to establish the Laravel + MySQL API contract before editing code.
+- **Gate**: `spec.md`, `AGENTS.md`, and `PLAN.md` consistent with zero Supabase secrets/architecture ambiguity.
+
+#### T12.2: Remove Supabase & Add Runtime Sync Config / Secure Token Storage [DONE]
+- **Surface**: `pubspec.yaml`, `lib/main.dart`, `lib/config/supabase_config.dart` (deleted), `lib/data/services/supabase_bootstrap.dart` (deleted), `supabase/` (removed), `scripts/release.ps1`, `scripts/release.sh`, `lib/data/services/sync_config_service.dart`, `test/data/sync_config_service_test.dart`
+- **Test (RED first)**: Verify URL validation (HTTPS required, rejects embedded credentials/queries/fragments), runtime persistence of `api_base_url`, `device_id`, `server_instance_id`, Sanctum token storage in secure storage, and zero compile-time `.env` / DB secrets.
+- **Gate**: Zero `supabase_flutter` imports anywhere; tests and `flutter analyze` GREEN.
+
+#### T12.3: Drift Schema v6 (UUID PKs, Outbox Queue, Soft Deletes) & Backup v5 [DONE]
+- **Surface**: `lib/data/database/tables.dart`, `lib/data/database/app_database.dart`, `lib/data/database/app_database.g.dart`, `lib/data/repositories/*.dart`, `lib/data/services/backup_service.dart`, `test/data/migration_test.dart`, `test/data/backup_service_test.dart`, `test/data/*_repository_test.dart`
+- **Test (RED first)**: Verify v1–v5 -> v6 SQLite migration preserves all rows, converts all PKs/FKs (and `sale_edits` JSON IDs) to UUIDs, converts all repository hard deletes (including `sale_items` on `editSale`) to `deleted_at` tombstones, atomically enqueues `outbox_items` with `client_mutation_id` inside the same transaction, and round-trips Backup v5 + imports legacy v1–v4 backups.
+- **Gate**: `build_runner`, migration tests, repository tests, and `diff-scan.ps1` GREEN.
+
+#### T12.4: Laravel API Client, Incremental `server_seq` Sync & Empty-Server Recovery [DONE]
+- **Surface**: `lib/data/services/laravel_api_client.dart`, `lib/data/services/sync_service.dart`, `lib/presentation/providers/sync_providers.dart`, `test/data/sync_service_test.dart`
+- **Test (RED first)**: Using mocked HTTP transport, verify Sanctum register/login/logout, batched `push` idempotency (`client_mutation_id` duplicate acks, backoff during 10pm–8am downtime), `server_seq` cursor persistence in `sync_states`, LWW vs pending outbox protection, append-only `sale_edits`/`capital_history` preservation, binary product photo sync, and `reuploadAllLocalData()` on `server_instance_id` mismatch.
+- **Gate**: Full `sync_service_test.dart` GREEN with mocked HTTP client.
+
+#### T12.5: Settings Cloud Sync Auth / Base URL / Recovery UI & Screen Badges [DONE]
+- **Surface**: `lib/presentation/screens/settings/cloud_sync_card.dart`, `lib/presentation/screens/settings/settings_screen.dart`, `lib/presentation/screens/pos/pos_screen.dart`, `test/presentation/settings_screen_test.dart`
+- **Test (RED first)**: Verify runtime Base URL editing + `/api/v1/health` validation, Sign-In/Register/Sign-Out state transitions, pending outbox count indicator, manual Sync Now, and empty-server Re-Upload confirmation flow.
+- **Gate**: Full `dart format .`, `flutter analyze`, `flutter test`, and `.agents/team/diff-scan.ps1` GREEN.
+
+---
+
 ## 3. Edge Cases & Safety
 1. **Fractional Centavo Rounding**: Round half-up applied strictly once per line.
 2. **Discount Allocation**: Largest-remainder distribution guarantees sum of line discounts equals total discount with zero lost centavos.
 3. **Loss Day Handling**: When net profit < 0, net profit displayed in red, salary = 0, reserve shortfall prominently flagged.
-4. **Update Isolation**: Network access restricted strictly to public GitHub Releases update checks and verified SHA-256 APK downloads over HTTPS. No other network calls permitted.
+4. **Update & Sync Network Isolation**: App update checks use unauthenticated HTTPS to public GitHub Releases (`spec.md §7.2`); optional cloud sync connects only to the user-configured Laravel REST API over HTTPS with Sanctum Bearer tokens (`spec.md §7.3`). Zero DB passwords or admin keys in the client or repo.

@@ -187,12 +187,17 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                           color: AppTheme.textPrimary,
                         ),
                       ),
-                      Text(
-                        'Receipt #${sale.id}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: AppTheme.textSecondary,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Receipt #${formatShortId(sale.id)}',
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: AppTheme.textSecondary,
+                          ),
                         ),
                       ),
                     ],

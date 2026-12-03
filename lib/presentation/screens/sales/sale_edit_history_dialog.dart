@@ -16,11 +16,11 @@ import '../../theme/app_theme.dart';
 /// - Immutable audit trail; no UI path can delete edit history.
 /// - Shows full comparison: totals, lines, charged, paid, change, profit.
 class SaleEditHistoryDialog extends ConsumerWidget {
-  final int saleId;
+  final String saleId;
 
   const SaleEditHistoryDialog({super.key, required this.saleId});
 
-  static Future<void> show(BuildContext context, {required int saleId}) {
+  static Future<void> show(BuildContext context, {required String saleId}) {
     return showDialog<void>(
       context: context,
       builder: (ctx) => SaleEditHistoryDialog(saleId: saleId),
@@ -59,7 +59,7 @@ class SaleEditHistoryDialog extends ConsumerWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Edit History: Sale #$saleId',
+                            'Edit History: Sale #${formatShortId(saleId)}',
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w900,

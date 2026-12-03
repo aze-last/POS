@@ -54,9 +54,9 @@ void main() {
 
       try {
         await db.transaction(() async {
-          final saleId = await db
+          final sale = await db
               .into(db.sales)
-              .insert(
+              .insertReturning(
                 SalesCompanion.insert(
                   createdAt: DateTime.now(),
                   exactTotalCentavos: 3250,
@@ -66,13 +66,15 @@ void main() {
                 ),
               );
 
+          final products = await db.getAllActiveProducts();
+
           // Write 2nd row (multi-row write invariant)
           await db
               .into(db.saleItems)
               .insert(
                 SaleItemsCompanion.insert(
-                  saleId: saleId,
-                  productId: 1,
+                  saleId: sale.id,
+                  productId: products.first.id,
                   productNameSnapshot: 'Cardava',
                   grams: 1300,
                   pricePerKgCentavos: 2500,
@@ -106,11 +108,11 @@ void main() {
       final products = await db.getAllActiveProducts();
       final cardava = products.firstWhere((p) => p.name == 'Cardava');
 
-      late int saleId;
+      late String saleId;
       await db.transaction(() async {
-        saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: DateTime.now(),
                 exactTotalCentavos: 3000,
@@ -119,6 +121,7 @@ void main() {
                 changeCentavos: 0,
               ),
             );
+        saleId = sale.id;
 
         await db
             .into(db.saleItems)
@@ -146,12 +149,12 @@ void main() {
       expect(items.first.capitalPerKgCentavos, equals(cardava.capitalCentavos));
     });
 
-    test('schemaVersion is 4 and saleEdits table stores and queries audit snapshots', () async {
-      expect(db.schemaVersion, equals(4));
+    test('schemaVersion is 6 and saleEdits table stores and queries audit snapshots', () async {
+      expect(db.schemaVersion, equals(6));
 
-      final saleId = await db
+      final sale = await db
           .into(db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: DateTime.now(),
               exactTotalCentavos: 3000,
@@ -161,11 +164,11 @@ void main() {
             ),
           );
 
-      final editId = await db
+      final edit = await db
           .into(db.saleEdits)
-          .insert(
+          .insertReturning(
             SaleEditsCompanion.insert(
-              saleId: saleId,
+              saleId: sale.id,
               editedAt: DateTime.now(),
               beforeJson: '{"charged_centavos":3000}',
               afterJson: '{"charged_centavos":2800}',
@@ -175,18 +178,18 @@ void main() {
 
       final edits = await (db.select(
         db.saleEdits,
-      )..where((e) => e.saleId.equals(saleId))).get();
+      )..where((e) => e.saleId.equals(sale.id))).get();
       expect(edits.length, equals(1));
-      expect(edits.first.id, equals(editId));
+      expect(edits.first.id, equals(edit.id));
       expect(edits.first.reason, equals('Loyalty discount'));
     });
 
     test('products table supports nullable imagePath field', () async {
-      expect(db.schemaVersion, equals(4));
+      expect(db.schemaVersion, greaterThanOrEqualTo(3));
 
-      final prodId = await db
+      final prod = await db
           .into(db.products)
-          .insert(
+          .insertReturning(
             ProductsCompanion.insert(
               name: 'Photo Banana',
               defaultPriceCentavos: 4000,
@@ -198,29 +201,34 @@ void main() {
 
       final p = await (db.select(
         db.products,
-      )..where((tbl) => tbl.id.equals(prodId))).getSingle();
+      )..where((tbl) => tbl.id.equals(prod.id))).getSingle();
       expect(p.imagePath, equals('/local/path/to/img.jpg'));
     });
 
-    test('supports sync fields and outboxItems queue', () async {
-      expect(db.schemaVersion, equals(4));
+    test(
+      'supports UUID outboxItems queue with clientMutationId and op',
+      () async {
+        expect(db.schemaVersion, equals(6));
 
-      final outboxId = await db
-          .into(db.outboxItems)
-          .insert(
-            OutboxItemsCompanion.insert(
-              entityType: 'products',
-              entitySyncId: 'test-uuid-1234',
-              action: 'upsert',
-              payloadJson: '{"name":"Cardava"}',
-              createdAt: DateTime.now(),
-            ),
-          );
+        final inserted = await db
+            .into(db.outboxItems)
+            .insertReturning(
+              OutboxItemsCompanion.insert(
+                entityType: 'products',
+                entityId: 'test-uuid-1234',
+                op: 'upsert',
+                payloadJson: '{"name":"Cardava"}',
+                createdAt: DateTime.now(),
+              ),
+            );
 
-      final outboxRows = await db.select(db.outboxItems).get();
-      expect(outboxRows.length, equals(1));
-      expect(outboxRows.first.id, equals(outboxId));
-      expect(outboxRows.first.entitySyncId, equals('test-uuid-1234'));
-    });
+        final outboxRows = await db.select(db.outboxItems).get();
+        expect(outboxRows.length, equals(1));
+        expect(outboxRows.first.id, equals(inserted.id));
+        expect(outboxRows.first.entityId, equals('test-uuid-1234'));
+        expect(outboxRows.first.op, equals('upsert'));
+        expect(outboxRows.first.clientMutationId, isNotEmpty);
+      },
+    );
   });
 }

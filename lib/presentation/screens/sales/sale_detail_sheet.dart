@@ -84,7 +84,7 @@ class SaleDetailSheet extends ConsumerWidget {
                       Row(
                         children: [
                           Text(
-                            'Sale #${sale.id}',
+                            'Sale #${formatShortId(sale.id)}',
                             style: const TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w900,

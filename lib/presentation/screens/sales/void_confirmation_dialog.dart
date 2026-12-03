@@ -34,7 +34,7 @@ class VoidConfirmationDialog {
           size: 44,
           color: AppTheme.accentRed,
         ),
-        title: Text('Void Sale #${sale.id}?'),
+        title: Text('Void Sale #${formatShortId(sale.id)}?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -122,8 +122,8 @@ class VoidConfirmationDialog {
           SnackBar(
             content: Text(
               isLocked
-                  ? 'Day reopened and Sale #${sale.id} has been voided.'
-                  : 'Sale #${sale.id} has been voided.',
+                  ? 'Day reopened and Sale #${formatShortId(sale.id)} has been voided.'
+                  : 'Sale #${formatShortId(sale.id)} has been voided.',
             ),
             backgroundColor: AppTheme.accentRed,
           ),

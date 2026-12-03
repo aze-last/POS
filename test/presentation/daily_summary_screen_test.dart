@@ -43,12 +43,13 @@ void main() {
       'renders daily summary with live volume and 8-step payout settlement',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Sale 1: Cardava 2000g @ P30.00/kg (Value 6000, Capital 3600; Profit 2400)
         await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(2000),
               pricePerKgCentavos: 3000,
@@ -63,7 +64,7 @@ void main() {
         // Expense: Spoilage 1000g Cardava @ 1800 = 1800 centavos (P18.00)
         await expenseRepo.addSpoilageExpense(
           date: now,
-          productId: 1,
+          productId: cardava.id,
           grams: 1000,
           capitalPerKgCentavos: 1800,
         );
@@ -130,11 +131,12 @@ void main() {
       tester,
     ) async {
       final now = DateTime.now();
+      final cardava = (await db.getAllActiveProducts()).first;
 
       await saleRepo.completeSale(
         lines: [
           SaleLineInput(
-            productId: 1,
+            productId: cardava.id,
             productName: 'Cardava',
             weight: Weight.fromGrams(1000),
             pricePerKgCentavos: 3000,
@@ -199,11 +201,12 @@ void main() {
       'displays edited sales count and reopened payout warning banner with saved vs suggested amounts',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         final saleResult = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -237,7 +240,7 @@ void main() {
           newLines: [
             SaleLineInput(
               originalItemId: saleResult.items.single.id,
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(2000),
               pricePerKgCentavos: 2500,
@@ -274,6 +277,7 @@ void main() {
       (tester) async {
         final now = DateTime.now();
         final restockRepo = RestockRepository(db);
+        final cardava = (await db.getAllActiveProducts()).first;
 
         await restockRepo.addRestockPurchase(
           date: now,
@@ -284,7 +288,7 @@ void main() {
         await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 5000,

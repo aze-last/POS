@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos/data/database/app_database.dart';
 import 'package:pos/data/repositories/sale_repository.dart';
 import 'package:pos/domain/models/weight.dart';
+import 'package:pos/domain/utils/formatters.dart';
 import 'package:pos/presentation/providers/database_provider.dart';
 import 'package:pos/presentation/screens/sales/sales_history_screen.dart';
 
@@ -52,12 +53,15 @@ void main() {
       'renders sales grouped by day with correct charged and snapshotted profit',
       (tester) async {
         final now = DateTime.now();
+        final products = await db.getAllActiveProducts();
+        final cardava = products[0];
+        final binanggay = products[1];
 
         // Complete two sales today
-        await saleRepo.completeSale(
+        final sale1 = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -69,10 +73,10 @@ void main() {
           createdAt: now,
         );
 
-        await saleRepo.completeSale(
+        final sale2 = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 2,
+              productId: binanggay.id,
               productName: 'Binanggay',
               weight: Weight.fromGrams(2000),
               pricePerKgCentavos: 2500,
@@ -101,8 +105,14 @@ void main() {
         expect(find.textContaining('Cap P48.00'), findsOneWidget);
 
         // Sale cards show capital alongside profit/gain
-        expect(find.text('Sale #1'), findsOneWidget);
-        expect(find.text('Sale #2'), findsOneWidget);
+        expect(
+          find.text('Sale #${formatShortId(sale1.sale.id)}'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Sale #${formatShortId(sale2.sale.id)}'),
+          findsOneWidget,
+        );
         expect(find.textContaining('Cap: P18.00'), findsOneWidget);
 
         await cleanUpWidget(tester);
@@ -113,11 +123,12 @@ void main() {
       'tap sale card opens SaleDetailSheet showing snapshotted lines',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
-        await saleRepo.completeSale(
+        final sale1 = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1500),
               pricePerKgCentavos: 3000,
@@ -132,8 +143,7 @@ void main() {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        // Tap Sale #1
-        await tester.tap(find.text('Sale #1'));
+        await tester.tap(find.text('Sale #${formatShortId(sale1.sale.id)}'));
         await tester.pumpAndSettle();
 
         // Details sheet opened
@@ -157,11 +167,14 @@ void main() {
       'voids sale safely with confirmation dialog and excludes from active totals',
       (tester) async {
         final now = DateTime.now();
+        final products = await db.getAllActiveProducts();
+        final cardava = products[0];
+        final binanggay = products[1];
 
-        await saleRepo.completeSale(
+        final sale1 = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -176,7 +189,7 @@ void main() {
         await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 2,
+              productId: binanggay.id,
               productName: 'Binanggay',
               weight: Weight.fromGrams(2000),
               pricePerKgCentavos: 2500,
@@ -195,7 +208,7 @@ void main() {
         expect(find.text('P80.00'), findsOneWidget);
 
         // Tap Sale #1 to open sheet
-        await tester.tap(find.text('Sale #1'));
+        await tester.tap(find.text('Sale #${formatShortId(sale1.sale.id)}'));
         await tester.pumpAndSettle();
 
         // Tap Void This Sale
@@ -203,7 +216,10 @@ void main() {
         await tester.pumpAndSettle();
 
         // Confirm dialog appears
-        expect(find.text('Void Sale #1?'), findsOneWidget);
+        expect(
+          find.text('Void Sale #${formatShortId(sale1.sale.id)}?'),
+          findsOneWidget,
+        );
         expect(
           find.text(
             'This sale will be kept for audit records, but permanently excluded from sales totals, net profit, and payout formulas.',
@@ -215,10 +231,10 @@ void main() {
         await tester.tap(find.widgetWithText(ElevatedButton, 'Void Sale'));
         await tester.pumpAndSettle();
 
-        // Verified: Sale #1 is marked VOIDED
+        // Verified: sale1 is marked VOIDED
         expect(find.text('VOIDED'), findsOneWidget);
 
-        // Active total sales now only includes Sale #2 (P50.00 and P20.00 profit)
+        // Active total sales now only includes Sale 2 (P50.00 and P20.00 profit)
         expect(find.text('P50.00'), findsWidgets);
         expect(find.text('P20.00'), findsWidgets);
         expect(find.text('1 sale (1 voided)'), findsOneWidget);
@@ -231,11 +247,12 @@ void main() {
       'safeguards against voiding when day is locked unless reopened',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
-        await saleRepo.completeSale(
+        final sale1 = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -266,8 +283,8 @@ void main() {
         // Locked badge should appear in day header
         expect(find.text('Locked'), findsOneWidget);
 
-        // Tap Sale #1 to open detail sheet
-        await tester.tap(find.text('Sale #1'));
+        // Tap sale1 to open detail sheet
+        await tester.tap(find.text('Sale #${formatShortId(sale1.sale.id)}'));
         await tester.pumpAndSettle();
 
         // Tap Void This Sale
@@ -275,7 +292,10 @@ void main() {
         await tester.pumpAndSettle();
 
         // Void confirmation dialog is displayed with Reopen notice
-        expect(find.text('Void Sale #1?'), findsOneWidget);
+        expect(
+          find.text('Void Sale #${formatShortId(sale1.sale.id)}?'),
+          findsOneWidget,
+        );
         expect(
           find.text(
             'Notice: This day payout is locked. Confirming this void will unlock and reopen the day.',
@@ -294,66 +314,67 @@ void main() {
       },
     );
 
-    test(
-      'editSale rewrites items atomically and updates exact total and profit',
-      () async {
-        final now = DateTime.now();
-        final saleResult = await saleRepo.completeSale(
-          lines: [
-            SaleLineInput(
-              productId: 1,
-              productName: 'Cardava',
-              weight: Weight.fromGrams(1000),
-              pricePerKgCentavos: 2500,
-              capitalPerKgCentavos: 1800,
-            ),
-          ],
-          chargedCentavos: 2500,
-          paidCentavos: 3000,
-          createdAt: now,
-        );
+    test('editSale updates items atomically and preserves untouched UUIDs / soft-deletes removed lines', () async {
+      final now = DateTime.now();
+      final cardava = (await db.getAllActiveProducts()).first;
+      final saleResult = await saleRepo.completeSale(
+        lines: [
+          SaleLineInput(
+            productId: cardava.id,
+            productName: 'Cardava',
+            weight: Weight.fromGrams(1000),
+            pricePerKgCentavos: 2500,
+            capitalPerKgCentavos: 1800,
+          ),
+        ],
+        chargedCentavos: 2500,
+        paidCentavos: 3000,
+        createdAt: now,
+      );
 
-        expect(saleResult.sale.exactTotalCentavos, equals(2500));
-        expect(saleResult.items.length, equals(1));
+      expect(saleResult.sale.exactTotalCentavos, equals(2500));
+      expect(saleResult.items.length, equals(1));
 
-        // Edit sale to 2000g at P25.00/kg (5000 centavos)
-        final editedResult = await saleRepo.editSale(
-          saleId: saleResult.sale.id,
-          newLines: [
-            SaleLineInput(
-              productId: 1,
-              productName: 'Cardava',
-              weight: Weight.fromGrams(2000),
-              pricePerKgCentavos: 2500,
-              capitalPerKgCentavos: 1800,
-            ),
-          ],
-          chargedCentavos: 5000,
-          paidCentavos: 5000,
-        );
+      // Edit sale to 2000g at P25.00/kg (5000 centavos) keeping originalItemId
+      final editedResult = await saleRepo.editSale(
+        saleId: saleResult.sale.id,
+        newLines: [
+          SaleLineInput(
+            originalItemId: saleResult.items.single.id,
+            productId: cardava.id,
+            productName: 'Cardava',
+            weight: Weight.fromGrams(2000),
+            pricePerKgCentavos: 2500,
+            capitalPerKgCentavos: 1800,
+          ),
+        ],
+        chargedCentavos: 5000,
+        paidCentavos: 5000,
+      );
 
-        expect(editedResult.sale.exactTotalCentavos, equals(5000));
-        expect(editedResult.sale.chargedCentavos, equals(5000));
-        expect(editedResult.items.length, equals(1));
-        expect(editedResult.items.first.grams, equals(2000));
+      expect(editedResult.sale.exactTotalCentavos, equals(5000));
+      expect(editedResult.sale.chargedCentavos, equals(5000));
+      expect(editedResult.items.length, equals(1));
+      expect(editedResult.items.first.id, equals(saleResult.items.single.id));
+      expect(editedResult.items.first.grams, equals(2000));
 
-        // Check with details
-        final details = await saleRepo.getSalesWithDetails();
-        expect(
-          details.first.profitCentavos,
-          equals(5000 - 3600),
-        ); // 1400 centavos
-      },
-    );
+      // Check with details
+      final details = await saleRepo.getSalesWithDetails();
+      expect(
+        details.first.profitCentavos,
+        equals(5000 - 3600),
+      ); // 1400 centavos
+    });
 
     testWidgets(
       'shows Edited badge on edited sales and tapping it displays before/after audit history',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
         final saleResult = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -371,7 +392,7 @@ void main() {
           newLines: [
             SaleLineInput(
               originalItemId: saleResult.items.single.id,
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1500),
               pricePerKgCentavos: 3000,
@@ -395,7 +416,7 @@ void main() {
 
         // Audit modal dialog must display
         expect(
-          find.text('Edit History: Sale #${saleResult.sale.id}'),
+          find.text('Edit History: Sale #${formatShortId(saleResult.sale.id)}'),
           findsOneWidget,
         );
         expect(find.text('Reason: Added half kilo'), findsOneWidget);
@@ -410,10 +431,11 @@ void main() {
       'edit on locked day is blocked with "This day is paid out. Reopen it first." dialog',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
         final saleResult = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -459,126 +481,10 @@ void main() {
 
         // Verified: day is unlocked and EditSaleDialog opened
         expect(await saleRepo.isDayLocked(now), isFalse);
-        expect(find.text('Edit Sale #${saleResult.sale.id}'), findsOneWidget);
-
-        await cleanUpWidget(tester);
-      },
-    );
-
-    testWidgets(
-      'shows Edited badge on edited sales and tapping it displays before/after audit history',
-      (tester) async {
-        final now = DateTime.now();
-        final saleResult = await saleRepo.completeSale(
-          lines: [
-            SaleLineInput(
-              productId: 1,
-              productName: 'Cardava',
-              weight: Weight.fromGrams(1000),
-              pricePerKgCentavos: 3000,
-              capitalPerKgCentavos: 2000,
-            ),
-          ],
-          chargedCentavos: 3000,
-          paidCentavos: 3000,
-          createdAt: now,
-        );
-
-        // Perform an edit
-        await saleRepo.editSale(
-          saleId: saleResult.sale.id,
-          newLines: [
-            SaleLineInput(
-              originalItemId: saleResult.items.single.id,
-              productId: 1,
-              productName: 'Cardava',
-              weight: Weight.fromGrams(1500),
-              pricePerKgCentavos: 3000,
-              capitalPerKgCentavos: 2000,
-            ),
-          ],
-          chargedCentavos: 4500,
-          paidCentavos: 5000,
-          reason: 'Added half kilo',
-        );
-
-        await tester.pumpWidget(buildTestWidget());
-        await tester.pumpAndSettle();
-
-        // "Edited" badge should be visible on the card
-        expect(find.text('Edited'), findsWidgets);
-
-        // Tap the Edited badge to open SaleEditHistoryDialog
-        await tester.tap(find.text('Edited').first);
-        await tester.pumpAndSettle();
-
-        // Audit modal dialog must display
         expect(
-          find.text('Edit History: Sale #${saleResult.sale.id}'),
+          find.text('Edit Sale #${formatShortId(saleResult.sale.id)}'),
           findsOneWidget,
         );
-        expect(find.text('Reason: Added half kilo'), findsOneWidget);
-        expect(find.text('Before'), findsOneWidget);
-        expect(find.text('After'), findsOneWidget);
-
-        await cleanUpWidget(tester);
-      },
-    );
-
-    testWidgets(
-      'edit on locked day is blocked with "This day is paid out. Reopen it first." dialog',
-      (tester) async {
-        final now = DateTime.now();
-        final saleResult = await saleRepo.completeSale(
-          lines: [
-            SaleLineInput(
-              productId: 1,
-              productName: 'Cardava',
-              weight: Weight.fromGrams(1000),
-              pricePerKgCentavos: 3000,
-              capitalPerKgCentavos: 2000,
-            ),
-          ],
-          chargedCentavos: 3000,
-          paidCentavos: 3000,
-          createdAt: now,
-        );
-
-        // Lock the day
-        await db
-            .into(db.payouts)
-            .insert(
-              PayoutsCompanion.insert(
-                date: DateTime(now.year, now.month, now.day),
-                toParentsCentavos: 2000,
-                salaryCentavos: 500,
-                reserveCentavos: 500,
-                locked: const Value(true),
-              ),
-            );
-
-        await tester.pumpWidget(buildTestWidget());
-        await tester.pumpAndSettle();
-
-        // Tap the Edit button on the card
-        await tester.tap(find.text('Edit').first);
-        await tester.pumpAndSettle();
-
-        // Guard dialog appears
-        expect(find.text('Day Payout Locked'), findsOneWidget);
-        expect(
-          find.text('This day is paid out. Reopen it first.'),
-          findsOneWidget,
-        );
-        expect(find.text('Reopen Day'), findsOneWidget);
-
-        // Tap Reopen Day
-        await tester.tap(find.widgetWithText(FilledButton, 'Reopen Day'));
-        await tester.pumpAndSettle();
-
-        // Verified: day is unlocked and EditSaleDialog opened
-        expect(await saleRepo.isDayLocked(now), isFalse);
-        expect(find.text('Edit Sale #${saleResult.sale.id}'), findsOneWidget);
 
         await cleanUpWidget(tester);
       },
@@ -588,10 +494,11 @@ void main() {
       'sale detail sheet opens receipt dialog with Print and Save Photo for non-voided sale',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
         final saleResult = await saleRepo.completeSale(
           lines: [
             SaleLineInput(
-              productId: 1,
+              productId: cardava.id,
               productName: 'Cardava',
               weight: Weight.fromGrams(1000),
               pricePerKgCentavos: 3000,
@@ -606,7 +513,9 @@ void main() {
         await tester.pumpWidget(buildTestWidget());
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Sale #${saleResult.sale.id}'));
+        await tester.tap(
+          find.text('Sale #${formatShortId(saleResult.sale.id)}'),
+        );
         await tester.pumpAndSettle();
 
         expect(find.text('Print / Save Receipt'), findsOneWidget);

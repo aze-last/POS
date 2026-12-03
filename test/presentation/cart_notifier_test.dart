@@ -7,7 +7,7 @@ void main() {
     test('calculates exact total from lines', () {
       final line1 = CartLine(
         id: '1',
-        productId: 1,
+        productId: 'prod-1',
         productName: 'Cardava',
         weight: Weight.fromGrams(1300),
         pricePerKgCentavos: 2500, // 3250 centavos
@@ -16,7 +16,7 @@ void main() {
 
       final line2 = CartLine(
         id: '2',
-        productId: 2,
+        productId: 'prod-2',
         productName: 'Binanggay',
         weight: Weight.fromGrams(1000),
         pricePerKgCentavos: 3500, // 3500 centavos
@@ -35,7 +35,7 @@ void main() {
       () {
         final line = CartLine(
           id: '1',
-          productId: 1,
+          productId: 'prod-1',
           productName: 'Cardava',
           weight: Weight.fromGrams(1300),
           pricePerKgCentavos: 2500, // 3250 centavos = P32.50
@@ -64,7 +64,7 @@ void main() {
     test('change calculation and completion eligibility', () {
       final line = CartLine(
         id: '1',
-        productId: 1,
+        productId: 'prod-1',
         productName: 'Cardava',
         weight: Weight.fromGrams(1000),
         pricePerKgCentavos: 3000,
@@ -99,7 +99,7 @@ void main() {
       () {
         final line = CartLine(
           id: 'test-123',
-          productId: 1,
+          productId: 'prod-1',
           productName: 'Cardava',
           weight: Weight.fromGrams(1300),
           pricePerKgCentavos: 2500,

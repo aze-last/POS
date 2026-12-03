@@ -88,11 +88,7 @@ if (Test-Path "CHANGELOG.md") {
 
 # 7. Build signed release APK
 Write-Host "Building release APK..." -ForegroundColor Cyan
-if (Test-Path ".env") {
-    flutter build apk --release --dart-define-from-file=.env
-} else {
-    flutter build apk --release
-}
+flutter build apk --release
 if ($LASTEXITCODE -ne 0) {
     Write-Error "flutter build apk --release failed! Aborting release."
 }

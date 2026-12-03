@@ -275,5 +275,76 @@ void main() {
         await cleanUpWidget(tester);
       },
     );
+
+    testWidgets(
+      'adds mixed-price supplier batches and updates weighted-average capital and stock badge',
+      (tester) async {
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+
+        // Open Stock Batches sheet for Cardava (first item)
+        final batchButtons = find.byTooltip('Stock Batches');
+        expect(batchButtons, findsWidgets);
+        await tester.tap(batchButtons.first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Cardava · Stock Batches'), findsOneWidget);
+
+        // Add Batch 1: 20 kg @ P16.00/kg
+        await tester.tap(find.text('Add Supplier Batch'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byKey(const Key('batch_kg_field')), '20');
+        await tester.enterText(find.byKey(const Key('batch_cost_field')), '16');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Save Batch'));
+        await tester.pumpAndSettle();
+
+        // Add Batch 2: 80 kg @ P15.00/kg
+        await tester.tap(find.text('Add Supplier Batch'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byKey(const Key('batch_kg_field')), '80');
+        await tester.enterText(find.byKey(const Key('batch_cost_field')), '15');
+        await tester.pumpAndSettle();
+
+        // Preview shows weighted avg P15.20/kg
+        expect(find.textContaining('P15.20/kg'), findsOneWidget);
+
+        await tester.tap(find.text('Save Batch'));
+        await tester.pumpAndSettle();
+
+        // Close sheet
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // Catalog reflects weighted-average Capital: P15.20/kg and Stock: 100.000 kg
+        expect(find.text('Capital: P15.20/kg'), findsOneWidget);
+        expect(find.textContaining('100.000 kg'), findsOneWidget);
+
+        // Reopen Stock Batches sheet and edit the latest batch (80 kg @ P15 -> 80 kg @ P16)
+        await tester.tap(find.byTooltip('Stock Batches').first);
+        await tester.pumpAndSettle();
+
+        final editButtons = find.byTooltip('Edit Batch');
+        expect(editButtons, findsNWidgets(2));
+        await tester.tap(editButtons.first);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byKey(const Key('batch_cost_field')), '16');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Update Batch'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // Both batches are now @ P16.00/kg -> Catalog updates to Capital: P16.00/kg
+        expect(find.text('Capital: P16.00/kg'), findsOneWidget);
+
+        await cleanUpWidget(tester);
+      },
+    );
   });
 }

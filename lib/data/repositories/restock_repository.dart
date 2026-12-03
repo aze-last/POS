@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import '../../domain/services/gains_calculator.dart';
 import '../../domain/services/pricing_calculator.dart';
 import '../database/app_database.dart';
+import '../database/outbox_writer.dart';
+import 'stock_batch_repository.dart';
 
 /// Aggregated financial ledger summarizing restock funding and repayments to parents.
 class ParentsBalanceLedger {
@@ -25,8 +27,8 @@ class RestockRepository {
 
   RestockRepository(this._db);
 
-  /// Records a purchase of bananas funded by parents.
-  Future<int> addRestockPurchase({
+  /// Records a purchase of bananas funded by parents and returns its UUID.
+  Future<String> addRestockPurchase({
     required DateTime date,
     required int amountCentavos,
     String? note,
@@ -39,80 +41,201 @@ class RestockRepository {
       );
     }
 
-    return _db
-        .into(_db.restockPurchases)
-        .insert(
-          RestockPurchasesCompanion.insert(
-            date: date,
-            amountCentavos: amountCentavos,
-            note: Value(note),
-          ),
-        );
+    final nowUtc = DateTime.now().toUtc();
+    return _db.transaction(() async {
+      final created = await _db
+          .into(_db.restockPurchases)
+          .insertReturning(
+            RestockPurchasesCompanion.insert(
+              date: date,
+              amountCentavos: amountCentavos,
+              note: Value(note),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'restock_purchases',
+        entityId: created.id,
+        payload: OutboxWriter.restockPayload(created),
+        baseUpdatedAt: nowUtc,
+      );
+
+      return created.id;
+    });
   }
 
-  /// Deletes a restock purchase entry by ID.
-  /// Throws [StateError] if the purchase belongs to a date whose payout is locked.
-  Future<void> deleteRestockPurchase(int id) async {
-    final purchase = await (_db.select(
-      _db.restockPurchases,
-    )..where((r) => r.id.equals(id))).getSingleOrNull();
-    if (purchase == null) return;
-
-    final start = DateTime(
-      purchase.date.year,
-      purchase.date.month,
-      purchase.date.day,
-    );
-    final end = DateTime(
-      purchase.date.year,
-      purchase.date.month,
-      purchase.date.day,
-      23,
-      59,
-      59,
-      999,
-    );
+  Future<void> _assertDayUnlocked(DateTime date, String action) async {
+    final start = DateTime(date.year, date.month, date.day);
+    final end = DateTime(date.year, date.month, date.day, 23, 59, 59, 999);
     final lockedPayout =
         await (_db.select(_db.payouts)..where(
               (p) =>
                   p.date.isBiggerOrEqualValue(start) &
                   p.date.isSmallerOrEqualValue(end) &
-                  p.locked.equals(true),
+                  p.locked.equals(true) &
+                  p.deletedAt.isNull(),
             ))
             .getSingleOrNull();
 
     if (lockedPayout != null) {
-      throw StateError(
-        'Cannot delete restock purchase for locked day ${purchase.date}',
+      throw StateError('Cannot $action restock purchase for locked day $date');
+    }
+  }
+
+  /// Updates an existing restock purchase entry's amount and note.
+  /// Throws [StateError] if the purchase belongs to a date whose payout is locked.
+  Future<void> updateRestockPurchase({
+    required String id,
+    required int amountCentavos,
+    String? note,
+  }) async {
+    if (amountCentavos <= 0) {
+      throw ArgumentError.value(
+        amountCentavos,
+        'amountCentavos',
+        'Amount must be greater than 0',
       );
     }
 
-    await (_db.delete(
+    final purchase = await (_db.select(
       _db.restockPurchases,
-    )..where((r) => r.id.equals(id))).go();
+    )..where((r) => r.id.equals(id) & r.deletedAt.isNull())).getSingleOrNull();
+    if (purchase == null) {
+      throw ArgumentError('Restock purchase with id $id not found');
+    }
+
+    await _assertDayUnlocked(purchase.date, 'edit');
+
+    final cleanNote = note?.trim();
+    final nowUtc = DateTime.now().toUtc();
+    await _db.transaction(() async {
+      await (_db.update(
+        _db.restockPurchases,
+      )..where((r) => r.id.equals(id))).write(
+        RestockPurchasesCompanion(
+          amountCentavos: Value(amountCentavos),
+          note: Value(
+            cleanNote != null && cleanNote.isNotEmpty ? cleanNote : null,
+          ),
+          updatedAt: Value(nowUtc),
+        ),
+      );
+      final updated = (await (_db.select(
+        _db.restockPurchases,
+      )..where((r) => r.id.equals(id))).getSingle());
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'restock_purchases',
+        entityId: updated.id,
+        payload: OutboxWriter.restockPayload(updated),
+        baseUpdatedAt: nowUtc,
+      );
+    });
   }
 
-  /// Retrieves all restock purchases, newest first.
+  /// Soft-deletes a restock purchase entry and linked batches by UUID.
+  /// Throws [StateError] if the purchase belongs to a date whose payout is locked.
+  Future<void> deleteRestockPurchase(String id) async {
+    final purchase = await (_db.select(
+      _db.restockPurchases,
+    )..where((r) => r.id.equals(id) & r.deletedAt.isNull())).getSingleOrNull();
+    if (purchase == null) return;
+
+    await _assertDayUnlocked(purchase.date, 'delete');
+
+    final nowUtc = DateTime.now().toUtc();
+    await _db.transaction(() async {
+      final outbox = OutboxWriter(_db);
+      final linkedBatches =
+          await (_db.select(_db.stockBatches)..where(
+                (b) => b.restockPurchaseId.equals(id) & b.deletedAt.isNull(),
+              ))
+              .get();
+
+      if (linkedBatches.isNotEmpty) {
+        await (_db.update(
+          _db.stockBatches,
+        )..where((b) => b.restockPurchaseId.equals(id))).write(
+          StockBatchesCompanion(
+            deletedAt: Value(nowUtc),
+            updatedAt: Value(nowUtc),
+          ),
+        );
+        final deletedBatches = await (_db.select(
+          _db.stockBatches,
+        )..where((b) => b.restockPurchaseId.equals(id))).get();
+        for (final batch in deletedBatches) {
+          await outbox.enqueueDelete(
+            entityType: 'stock_batches',
+            entityId: batch.id,
+            payload: OutboxWriter.stockBatchPayload(batch),
+            baseUpdatedAt: nowUtc,
+          );
+        }
+      }
+
+      await (_db.update(
+        _db.restockPurchases,
+      )..where((r) => r.id.equals(id))).write(
+        RestockPurchasesCompanion(
+          deletedAt: Value(nowUtc),
+          updatedAt: Value(nowUtc),
+        ),
+      );
+      final deletedPurchase = await (_db.select(
+        _db.restockPurchases,
+      )..where((r) => r.id.equals(id))).getSingleOrNull();
+      if (deletedPurchase != null) {
+        await outbox.enqueueDelete(
+          entityType: 'restock_purchases',
+          entityId: deletedPurchase.id,
+          payload: OutboxWriter.restockPayload(deletedPurchase),
+          baseUpdatedAt: nowUtc,
+        );
+      }
+
+      if (linkedBatches.isNotEmpty) {
+        final batchRepo = StockBatchRepository(_db);
+        for (final productId in linkedBatches.map((b) => b.productId).toSet()) {
+          await batchRepo.recomputeProductCapitalInTx(productId);
+        }
+      }
+    });
+  }
+
+  /// Retrieves all non-deleted restock purchases, newest first.
   Future<List<RestockPurchase>> getAllRestockPurchases() {
-    return (_db.select(_db.restockPurchases)..orderBy([
-          (r) => OrderingTerm(expression: r.date, mode: OrderingMode.desc),
-          (r) => OrderingTerm(expression: r.id, mode: OrderingMode.desc),
-        ]))
+    return (_db.select(_db.restockPurchases)
+          ..where((r) => r.deletedAt.isNull())
+          ..orderBy([
+            (r) => OrderingTerm(expression: r.date, mode: OrderingMode.desc),
+            (r) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
+          ]))
         .get();
   }
 
-  /// Streams all restock purchases.
+  /// Streams all non-deleted restock purchases.
   Stream<List<RestockPurchase>> watchAllRestockPurchases() {
-    return (_db.select(_db.restockPurchases)..orderBy([
-          (r) => OrderingTerm(expression: r.date, mode: OrderingMode.desc),
-          (r) => OrderingTerm(expression: r.id, mode: OrderingMode.desc),
-        ]))
+    return (_db.select(_db.restockPurchases)
+          ..where((r) => r.deletedAt.isNull())
+          ..orderBy([
+            (r) => OrderingTerm(expression: r.date, mode: OrderingMode.desc),
+            (r) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
+          ]))
         .watch();
   }
 
-  /// Computes the sum of all restock purchases.
+  /// Computes the sum of all non-deleted restock purchases.
   Future<int> getTotalRestockSpendCentavos() async {
-    final purchases = await _db.select(_db.restockPurchases).get();
+    final purchases = await (_db.select(
+      _db.restockPurchases,
+    )..where((r) => r.deletedAt.isNull())).get();
     return purchases.fold<int>(0, (sum, p) => sum + p.amountCentavos);
   }
 
@@ -120,7 +243,7 @@ class RestockRepository {
   Future<int> getTotalReturnedToParentsCentavos() async {
     final lockedPayouts = await (_db.select(
       _db.payouts,
-    )..where((p) => p.locked.equals(true))).get();
+    )..where((p) => p.locked.equals(true) & p.deletedAt.isNull())).get();
     return lockedPayouts.fold<int>(0, (sum, p) => sum + p.toParentsCentavos);
   }
 
@@ -159,7 +282,8 @@ class RestockRepository {
         ? DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999)
         : null;
 
-    var restockQuery = _db.select(_db.restockPurchases);
+    var restockQuery = _db.select(_db.restockPurchases)
+      ..where((r) => r.deletedAt.isNull());
     if (start != null && end != null) {
       restockQuery = restockQuery
         ..where(
@@ -175,7 +299,7 @@ class RestockRepository {
     );
 
     var salesQuery = _db.select(_db.sales)
-      ..where((s) => s.voided.equals(false));
+      ..where((s) => s.voided.equals(false) & s.deletedAt.isNull());
     if (start != null && end != null) {
       salesQuery = salesQuery
         ..where(
@@ -195,7 +319,7 @@ class RestockRepository {
       final saleIds = activeSales.map((s) => s.id).toList();
       final items = await (_db.select(
         _db.saleItems,
-      )..where((i) => i.saleId.isIn(saleIds))).get();
+      )..where((i) => i.saleId.isIn(saleIds) & i.deletedAt.isNull())).get();
       for (final item in items) {
         totalCapitalSold += PricingCalculator.computeLineCapital(
           grams: item.grams,
@@ -204,7 +328,8 @@ class RestockRepository {
       }
     }
 
-    var expenseQuery = _db.select(_db.expenses);
+    var expenseQuery = _db.select(_db.expenses)
+      ..where((e) => e.deletedAt.isNull());
     if (start != null && end != null) {
       expenseQuery = expenseQuery
         ..where(

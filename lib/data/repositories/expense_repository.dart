@@ -2,7 +2,9 @@ import 'package:drift/drift.dart';
 
 import '../../domain/services/pricing_calculator.dart';
 import '../database/app_database.dart';
+import '../database/outbox_writer.dart';
 import 'sale_repository.dart';
+import 'stock_batch_repository.dart';
 
 /// Aggregated breakdown of daily expenses.
 class DailyExpenseSummary {
@@ -37,15 +39,16 @@ class ExpenseRepository {
               (p) =>
                   p.date.isBiggerOrEqualValue(start) &
                   p.date.isSmallerOrEqualValue(end) &
-                  p.locked.equals(true),
+                  p.locked.equals(true) &
+                  p.deletedAt.isNull(),
             ))
             .get();
 
     return locked.isNotEmpty;
   }
 
-  /// Adds a general operational expense (transport or other).
-  Future<int> addGeneralExpense({
+  /// Adds a general operational expense (transport or other) and returns its UUID.
+  Future<String> addGeneralExpense({
     required DateTime date,
     required String type,
     required int amountCentavos,
@@ -68,22 +71,35 @@ class ExpenseRepository {
       );
     }
 
-    return _db
-        .into(_db.expenses)
-        .insert(
-          ExpensesCompanion.insert(
-            date: date,
-            type: type,
-            amountCentavos: amountCentavos,
-            note: Value(note),
-          ),
-        );
+    final nowUtc = DateTime.now().toUtc();
+    return _db.transaction(() async {
+      final created = await _db
+          .into(_db.expenses)
+          .insertReturning(
+            ExpensesCompanion.insert(
+              date: date,
+              type: type,
+              amountCentavos: amountCentavos,
+              note: Value(note),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'expenses',
+        entityId: created.id,
+        payload: OutboxWriter.expensePayload(created),
+        baseUpdatedAt: nowUtc,
+      );
+
+      return created.id;
+    });
   }
 
   /// Records a produce spoilage expense with snapshotted weight and capital per kg.
-  Future<int> addSpoilageExpense({
+  Future<String> addSpoilageExpense({
     required DateTime date,
-    required int productId,
+    required String productId,
     required int grams,
     required int capitalPerKgCentavos,
     String? note,
@@ -109,27 +125,43 @@ class ExpenseRepository {
       grams: grams,
       capitalPerKgCentavos: capitalPerKgCentavos,
     );
+    final nowUtc = DateTime.now().toUtc();
 
-    return _db
-        .into(_db.expenses)
-        .insert(
-          ExpensesCompanion.insert(
-            date: date,
-            type: 'spoilage',
-            amountCentavos: computedLossCentavos,
-            note: Value(note),
-            productId: Value(productId),
-            grams: Value(grams),
-            capitalPerKgCentavos: Value(capitalPerKgCentavos),
-          ),
-        );
+    return _db.transaction(() async {
+      final created = await _db
+          .into(_db.expenses)
+          .insertReturning(
+            ExpensesCompanion.insert(
+              date: date,
+              type: 'spoilage',
+              amountCentavos: computedLossCentavos,
+              note: Value(note),
+              productId: Value(productId),
+              grams: Value(grams),
+              capitalPerKgCentavos: Value(capitalPerKgCentavos),
+              updatedAt: Value(nowUtc),
+            ),
+          );
+
+      await OutboxWriter(_db).enqueueUpsert(
+        entityType: 'expenses',
+        entityId: created.id,
+        payload: OutboxWriter.expensePayload(created),
+        baseUpdatedAt: nowUtc,
+      );
+
+      await StockBatchRepository(_db)
+          .applyProductStockDeltaInTx(productId, -grams);
+
+      return created.id;
+    });
   }
 
-  /// Deletes an expense item by ID with day-lock protection.
-  Future<void> deleteExpense(int id) async {
+  /// Soft-deletes an expense item by UUID with day-lock protection.
+  Future<void> deleteExpense(String id) async {
     final expense = await (_db.select(
       _db.expenses,
-    )..where((e) => e.id.equals(id))).getSingleOrNull();
+    )..where((e) => e.id.equals(id) & e.deletedAt.isNull())).getSingleOrNull();
 
     if (expense == null) return;
 
@@ -139,10 +171,33 @@ class ExpenseRepository {
       );
     }
 
-    await (_db.delete(_db.expenses)..where((e) => e.id.equals(id))).go();
+    final nowUtc = DateTime.now().toUtc();
+    await _db.transaction(() async {
+      await (_db.update(_db.expenses)..where((e) => e.id.equals(id))).write(
+        ExpensesCompanion(deletedAt: Value(nowUtc), updatedAt: Value(nowUtc)),
+      );
+      final deletedRow = await (_db.select(
+        _db.expenses,
+      )..where((e) => e.id.equals(id))).getSingleOrNull();
+      if (deletedRow != null) {
+        await OutboxWriter(_db).enqueueDelete(
+          entityType: 'expenses',
+          entityId: deletedRow.id,
+          payload: OutboxWriter.expensePayload(deletedRow),
+          baseUpdatedAt: nowUtc,
+        );
+      }
+
+      if (expense.type == 'spoilage' &&
+          expense.productId != null &&
+          (expense.grams ?? 0) > 0) {
+        await StockBatchRepository(_db)
+            .applyProductStockDeltaInTx(expense.productId!, expense.grams!);
+      }
+    });
   }
 
-  /// Retrieves all expenses for a specific calendar date.
+  /// Retrieves all non-deleted expenses for a specific calendar date.
   Future<List<Expense>> getExpensesForDay(DateTime date) {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
@@ -151,15 +206,20 @@ class ExpenseRepository {
           ..where(
             (e) =>
                 e.date.isBiggerOrEqualValue(start) &
-                e.date.isSmallerOrEqualValue(end),
+                e.date.isSmallerOrEqualValue(end) &
+                e.deletedAt.isNull(),
           )
           ..orderBy([
-            (e) => OrderingTerm(expression: e.id, mode: OrderingMode.desc),
+            (e) => OrderingTerm(expression: e.date, mode: OrderingMode.desc),
+            (e) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .get();
   }
 
-  /// Streams expenses for a specific calendar date.
+  /// Streams non-deleted expenses for a specific calendar date.
   Stream<List<Expense>> watchExpensesForDay(DateTime date) {
     final start = _startOfDay(date);
     final end = _endOfDay(date);
@@ -168,15 +228,20 @@ class ExpenseRepository {
           ..where(
             (e) =>
                 e.date.isBiggerOrEqualValue(start) &
-                e.date.isSmallerOrEqualValue(end),
+                e.date.isSmallerOrEqualValue(end) &
+                e.deletedAt.isNull(),
           )
           ..orderBy([
-            (e) => OrderingTerm(expression: e.id, mode: OrderingMode.desc),
+            (e) => OrderingTerm(expression: e.date, mode: OrderingMode.desc),
+            (e) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .watch();
   }
 
-  /// Streams expenses for an arbitrary date range.
+  /// Streams non-deleted expenses for an arbitrary date range.
   Stream<List<Expense>> watchExpensesForRange(DateTime start, DateTime end) {
     final s = _startOfDay(start);
     final e = _endOfDay(end);
@@ -185,15 +250,20 @@ class ExpenseRepository {
           ..where(
             (ex) =>
                 ex.date.isBiggerOrEqualValue(s) &
-                ex.date.isSmallerOrEqualValue(e),
+                ex.date.isSmallerOrEqualValue(e) &
+                ex.deletedAt.isNull(),
           )
           ..orderBy([
-            (ex) => OrderingTerm(expression: ex.id, mode: OrderingMode.desc),
+            (ex) => OrderingTerm(expression: ex.date, mode: OrderingMode.desc),
+            (ex) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .watch();
   }
 
-  /// Retrieves expenses for an arbitrary date range.
+  /// Retrieves non-deleted expenses for an arbitrary date range.
   Future<List<Expense>> getExpensesForRange(DateTime start, DateTime end) {
     final s = _startOfDay(start);
     final e = _endOfDay(end);
@@ -202,10 +272,15 @@ class ExpenseRepository {
           ..where(
             (ex) =>
                 ex.date.isBiggerOrEqualValue(s) &
-                ex.date.isSmallerOrEqualValue(e),
+                ex.date.isSmallerOrEqualValue(e) &
+                ex.deletedAt.isNull(),
           )
           ..orderBy([
-            (ex) => OrderingTerm(expression: ex.id, mode: OrderingMode.desc),
+            (ex) => OrderingTerm(expression: ex.date, mode: OrderingMode.desc),
+            (ex) => OrderingTerm(
+              expression: const CustomExpression<int>('rowid'),
+              mode: OrderingMode.desc,
+            ),
           ]))
         .get();
   }

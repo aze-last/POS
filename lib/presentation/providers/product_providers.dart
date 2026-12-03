@@ -24,7 +24,7 @@ final archivedProductsProvider = StreamProvider<List<Product>>((ref) {
 
 /// Auto-dispose future provider family for product capital history.
 final capitalHistoryProvider = FutureProvider.autoDispose
-    .family<List<CapitalHistoryData>, int>((ref, productId) {
+    .family<List<CapitalHistoryData>, String>((ref, productId) {
       final repo = ref.watch(productRepositoryProvider);
       return repo.getCapitalHistory(productId);
     });

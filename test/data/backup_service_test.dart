@@ -20,135 +20,141 @@ void main() {
   });
 
   group('BackupService Offline JSON Engine Tests', () {
-    test('exports all 8 tables with schema_version and metadata', () async {
-      // 1. Products are seeded (6 default varieties)
-      // 2. Add capital history
-      await db
-          .into(db.capitalHistory)
-          .insert(
-            CapitalHistoryCompanion.insert(
-              productId: 1,
-              oldCentavos: 1800,
-              newCentavos: 2000,
-              changedAt: DateTime(2026, 11, 14, 10, 0),
-            ),
-          );
+    test(
+      'exports all 10 tables with schema_version 5, UUIDs, and metadata',
+      () async {
+        final cardava = (await db.getAllActiveProducts()).first;
+        // 1. Products are seeded (6 default varieties)
+        // 2. Add capital history
+        await db
+            .into(db.capitalHistory)
+            .insert(
+              CapitalHistoryCompanion.insert(
+                productId: cardava.id,
+                oldCentavos: 1800,
+                newCentavos: 2000,
+                changedAt: DateTime(2026, 11, 14, 10, 0),
+              ),
+            );
 
-      // 3. Add a sale
-      final saleId = await db
-          .into(db.sales)
-          .insert(
-            SalesCompanion.insert(
-              createdAt: DateTime(2026, 11, 15, 12, 0),
-              exactTotalCentavos: 3000,
-              chargedCentavos: 3000,
-              paidCentavos: 3000,
-              changeCentavos: 0,
-            ),
-          );
+        // 3. Add a sale
+        final sale = await db
+            .into(db.sales)
+            .insertReturning(
+              SalesCompanion.insert(
+                createdAt: DateTime(2026, 11, 15, 12, 0),
+                exactTotalCentavos: 3000,
+                chargedCentavos: 3000,
+                paidCentavos: 3000,
+                changeCentavos: 0,
+              ),
+            );
 
-      // 4. Add sale items
-      await db
-          .into(db.saleItems)
-          .insert(
-            SaleItemsCompanion.insert(
-              saleId: saleId,
-              productId: 1,
-              productNameSnapshot: 'Cardava',
-              grams: 1000,
-              pricePerKgCentavos: 3000,
-              capitalPerKgCentavos: 2000,
-            ),
-          );
+        // 4. Add sale items
+        await db
+            .into(db.saleItems)
+            .insert(
+              SaleItemsCompanion.insert(
+                saleId: sale.id,
+                productId: cardava.id,
+                productNameSnapshot: 'Cardava',
+                grams: 1000,
+                pricePerKgCentavos: 3000,
+                capitalPerKgCentavos: 2000,
+              ),
+            );
 
-      // 5. Add expenses (transport & spoilage)
-      await db
-          .into(db.expenses)
-          .insert(
-            ExpensesCompanion.insert(
-              date: DateTime(2026, 11, 15),
-              type: 'transport',
-              amountCentavos: 5000,
-              note: const Value('Jeepney fare'),
-            ),
-          );
-      await db
-          .into(db.expenses)
-          .insert(
-            ExpensesCompanion.insert(
-              date: DateTime(2026, 11, 15),
-              type: 'spoilage',
-              amountCentavos: 2000,
-              productId: const Value(1),
-              grams: const Value(1000),
-              capitalPerKgCentavos: const Value(2000),
-            ),
-          );
+        // 5. Add expenses (transport & spoilage)
+        await db
+            .into(db.expenses)
+            .insert(
+              ExpensesCompanion.insert(
+                date: DateTime(2026, 11, 15),
+                type: 'transport',
+                amountCentavos: 5000,
+                note: const Value('Jeepney fare'),
+              ),
+            );
+        await db
+            .into(db.expenses)
+            .insert(
+              ExpensesCompanion.insert(
+                date: DateTime(2026, 11, 15),
+                type: 'spoilage',
+                amountCentavos: 2000,
+                productId: Value(cardava.id),
+                grams: const Value(1000),
+                capitalPerKgCentavos: const Value(2000),
+              ),
+            );
 
-      // 6. Add restock purchase
-      await db
-          .into(db.restockPurchases)
-          .insert(
-            RestockPurchasesCompanion.insert(
-              date: DateTime(2026, 11, 10),
-              amountCentavos: 500000,
-              note: const Value('Wholesale crates'),
-            ),
-          );
+        // 6. Add restock purchase
+        await db
+            .into(db.restockPurchases)
+            .insert(
+              RestockPurchasesCompanion.insert(
+                date: DateTime(2026, 11, 10),
+                amountCentavos: 500000,
+                note: const Value('Wholesale crates'),
+              ),
+            );
 
-      // 7. Add payouts
-      await db
-          .into(db.payouts)
-          .insert(
-            PayoutsCompanion.insert(
-              date: DateTime(2026, 11, 14),
-              toParentsCentavos: 300000,
-              salaryCentavos: 50000,
-              reserveCentavos: 20000,
-              locked: const Value(true),
-            ),
-          );
+        // 7. Add payouts
+        await db
+            .into(db.payouts)
+            .insert(
+              PayoutsCompanion.insert(
+                date: DateTime(2026, 11, 14),
+                toParentsCentavos: 300000,
+                salaryCentavos: 50000,
+                reserveCentavos: 20000,
+                locked: const Value(true),
+              ),
+            );
 
-      // 8. Settings already initialized with default row
+        // 8. Settings already initialized with default row
 
-      final export = await service.exportData();
+        final export = await service.exportData();
 
-      expect(export['schema_version'], BackupService.currentSchemaVersion);
-      expect(export['app'], 'Banana POS');
-      expect(export['exported_at'], isNotNull);
+        expect(export['schema_version'], BackupService.currentSchemaVersion);
+        expect(export['app'], 'Banana POS');
+        expect(export['exported_at'], isNotNull);
 
-      final tables = export['tables'] as Map<String, dynamic>;
-      expect((tables['products'] as List).length, greaterThanOrEqualTo(6));
-      expect((tables['capital_history'] as List).length, 1);
-      expect((tables['sales'] as List).length, 1);
-      expect((tables['sale_items'] as List).length, 1);
-      expect((tables['sale_edits'] as List).length, 0);
-      expect((tables['expenses'] as List).length, 2);
-      expect((tables['restock_purchases'] as List).length, 1);
-      expect((tables['payouts'] as List).length, 1);
-      expect((tables['settings'] as List).length, 1);
-    });
+        final tables = export['tables'] as Map<String, dynamic>;
+        expect((tables['products'] as List).length, greaterThanOrEqualTo(6));
+        expect((tables['capital_history'] as List).length, 1);
+        expect((tables['sales'] as List).length, 1);
+        expect((tables['sale_items'] as List).length, 1);
+        expect((tables['sale_edits'] as List).length, 0);
+        expect((tables['expenses'] as List).length, 2);
+        expect((tables['restock_purchases'] as List).length, 1);
+        expect((tables['stock_batches'] as List).length, 0);
+        expect((tables['payouts'] as List).length, 1);
+        expect((tables['settings'] as List).length, 1);
+      },
+    );
 
     test(
-      'export then import round-trips to identical data across all 8 tables',
+      'export then import round-trips to identical data across all tables',
       () async {
         final exportDate = DateTime(2026, 11, 15, 14, 30);
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Setup rich dataset in db1
         await db
             .into(db.capitalHistory)
             .insert(
               CapitalHistoryCompanion.insert(
-                productId: 1,
+                productId: cardava.id,
                 oldCentavos: 1800,
                 newCentavos: 2000,
                 changedAt: exportDate,
               ),
             );
 
-        final saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: exportDate,
                 exactTotalCentavos: 6000,
@@ -163,8 +169,8 @@ void main() {
             .into(db.saleItems)
             .insert(
               SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: 1,
+                saleId: sale.id,
+                productId: cardava.id,
                 productNameSnapshot: 'Cardava',
                 grams: 2000,
                 pricePerKgCentavos: 3000,
@@ -179,20 +185,35 @@ void main() {
                 date: exportDate,
                 type: 'spoilage',
                 amountCentavos: 3000,
-                productId: const Value(1),
+                productId: Value(cardava.id),
                 grams: const Value(1500),
                 capitalPerKgCentavos: const Value(2000),
                 note: const Value('Bruised'),
               ),
             );
 
-        await db
+        final restock = await db
             .into(db.restockPurchases)
-            .insert(
+            .insertReturning(
               RestockPurchasesCompanion.insert(
                 date: exportDate,
                 amountCentavos: 1000000,
                 note: const Value('Farmer batch'),
+              ),
+            );
+
+        await db
+            .into(db.stockBatches)
+            .insert(
+              StockBatchesCompanion.insert(
+                productId: cardava.id,
+                date: exportDate,
+                initialGrams: 20000,
+                remainingGrams: 15000,
+                costPerKgCentavos: 1600,
+                totalCostCentavos: 32000,
+                supplierNote: const Value('Supplier 1'),
+                restockPurchaseId: Value(restock.id),
               ),
             );
 
@@ -212,7 +233,7 @@ void main() {
             .into(db.saleEdits)
             .insert(
               SaleEditsCompanion.insert(
-                saleId: saleId,
+                saleId: sale.id,
                 editedAt: exportDate,
                 beforeJson: '{"charged_centavos":6000}',
                 afterJson: '{"charged_centavos":5500}',
@@ -270,6 +291,16 @@ void main() {
               .get();
           expect(targetRestock.length, 1);
           expect(targetRestock.first.amountCentavos, 1000000);
+
+          // Verify Stock Batches
+          final targetBatches = await targetDb
+              .select(targetDb.stockBatches)
+              .get();
+          expect(targetBatches.length, 1);
+          expect(targetBatches.first.initialGrams, 20000);
+          expect(targetBatches.first.remainingGrams, 15000);
+          expect(targetBatches.first.costPerKgCentavos, 1600);
+          expect(targetBatches.first.supplierNote, 'Supplier 1');
 
           // Verify Payouts
           final targetPayouts = await targetDb.select(targetDb.payouts).get();

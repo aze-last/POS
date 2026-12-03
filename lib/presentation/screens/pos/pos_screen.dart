@@ -90,18 +90,24 @@ class _PosScreenState extends ConsumerState<PosScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : Icon(
-                      syncState.status == SyncStatus.error
+                      syncState.status == SyncStatus.needsRelink
+                          ? Icons.cloud_sync_outlined
+                          : syncState.status == SyncStatus.error
                           ? Icons.cloud_off_outlined
                           : Icons.cloud_done_outlined,
                       size: 22,
-                      color: syncState.status == SyncStatus.error
+                      color: syncState.status == SyncStatus.needsRelink
+                          ? AppTheme.warningAmber
+                          : syncState.status == SyncStatus.error
                           ? Colors.grey
                           : AppTheme.primaryDark,
                     ),
               tooltip: syncState.status == SyncStatus.syncing
                   ? 'Syncing with cloud...'
+                  : syncState.status == SyncStatus.needsRelink
+                  ? 'Server changed · Sign in via Settings'
                   : syncState.status == SyncStatus.error
-                  ? 'Offline · Data saved locally'
+                  ? 'Offline · Data saved locally (${syncState.pendingOutboxCount} pending)'
                   : 'Connected · Auto-sync active',
               onPressed: () {
                 ref.read(syncStateProvider.notifier).syncSilently();

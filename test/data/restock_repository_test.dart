@@ -160,9 +160,50 @@ void main() {
       expect((await repository.getAllRestockPurchases()).isEmpty, isTrue);
     });
 
+    test(
+      'updates restock purchase amount and note and blocks when day is locked',
+      () async {
+        final date = DateTime(2026, 11, 10);
+        final id = await repository.addRestockPurchase(
+          date: date,
+          amountCentavos: 100000,
+          note: 'Initial note',
+        );
+
+        await repository.updateRestockPurchase(
+          id: id,
+          amountCentavos: 150000,
+          note: 'Updated note',
+        );
+
+        final items = await repository.getAllRestockPurchases();
+        expect(items.single.amountCentavos, 150000);
+        expect(items.single.note, 'Updated note');
+
+        // Lock day
+        await db
+            .into(db.payouts)
+            .insert(
+              PayoutsCompanion.insert(
+                date: date,
+                toParentsCentavos: 50000,
+                salaryCentavos: 10000,
+                reserveCentavos: 5000,
+                locked: const Value(true),
+              ),
+            );
+
+        await expectLater(
+          repository.updateRestockPurchase(id: id, amountCentavos: 200000),
+          throwsA(isA<StateError>()),
+        );
+      },
+    );
+
     test('computes all-time and date-range restock recovery summary excluding voided sales', () async {
       final saleRepo = SaleRepository(db);
       final expenseRepo = ExpenseRepository(db);
+      final cardava = (await db.getAllActiveProducts()).first;
 
       final day1 = DateTime(2026, 11, 10, 10, 0);
       final day2 = DateTime(2026, 11, 12, 11, 0);
@@ -175,7 +216,7 @@ void main() {
       await saleRepo.completeSale(
         lines: [
           SaleLineInput(
-            productId: 1,
+            productId: cardava.id,
             productName: 'Cardava',
             weight: Weight.fromGrams(2000),
             pricePerKgCentavos: 3000,
@@ -191,7 +232,7 @@ void main() {
       final voidedSale = await saleRepo.completeSale(
         lines: [
           SaleLineInput(
-            productId: 1,
+            productId: cardava.id,
             productName: 'Cardava',
             weight: Weight.fromGrams(5000),
             pricePerKgCentavos: 3000,
@@ -208,7 +249,7 @@ void main() {
       await saleRepo.completeSale(
         lines: [
           SaleLineInput(
-            productId: 1,
+            productId: cardava.id,
             productName: 'Cardava',
             weight: Weight.fromGrams(10000),
             pricePerKgCentavos: 6000,
@@ -228,7 +269,7 @@ void main() {
       );
       await expenseRepo.addSpoilageExpense(
         date: day2,
-        productId: 1,
+        productId: cardava.id,
         grams: 1000,
         capitalPerKgCentavos: 2000,
       );

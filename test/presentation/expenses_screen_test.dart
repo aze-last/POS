@@ -124,19 +124,22 @@ void main() {
       'displays daily salary tracker and warns when expenses reduce fixed salary',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Configure fixed daily salary of P500 (50,000 centavos)
-        await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-          const SettingsCompanion(
-            salaryMode: Value('fixed'),
-            fixedDailySalaryCentavos: Value(50000),
-          ),
-        );
+        await db
+            .update(db.settings)
+            .write(
+              const SettingsCompanion(
+                salaryMode: Value('fixed'),
+                fixedDailySalaryCentavos: Value(50000),
+              ),
+            );
 
         // Add a sale with charged = P600 (60,000 centavos), capital = P200 (20,000 centavos) -> gross profit = P400 (40,000 centavos)
-        final saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: now,
                 exactTotalCentavos: 60000,
@@ -149,8 +152,8 @@ void main() {
             .into(db.saleItems)
             .insert(
               SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: 1,
+                saleId: sale.id,
+                productId: cardava.id,
                 productNameSnapshot: 'Lakatan',
                 grams: 2000,
                 pricePerKgCentavos: 30000,
@@ -191,19 +194,22 @@ void main() {
       tester,
     ) async {
       final now = DateTime.now();
+      final cardava = (await db.getAllActiveProducts()).first;
 
       // Configure fixed daily salary of P500
-      await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-        const SettingsCompanion(
-          salaryMode: Value('fixed'),
-          fixedDailySalaryCentavos: Value(50000),
-        ),
-      );
+      await db
+          .update(db.settings)
+          .write(
+            const SettingsCompanion(
+              salaryMode: Value('fixed'),
+              fixedDailySalaryCentavos: Value(50000),
+            ),
+          );
 
       // Add a sale with gross profit = P100 (charged 200, capital 100)
-      final saleId = await db
+      final sale = await db
           .into(db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: now,
               exactTotalCentavos: 20000,
@@ -216,8 +222,8 @@ void main() {
           .into(db.saleItems)
           .insert(
             SaleItemsCompanion.insert(
-              saleId: saleId,
-              productId: 1,
+              saleId: sale.id,
+              productId: cardava.id,
               productNameSnapshot: 'Lakatan',
               grams: 1000,
               pricePerKgCentavos: 20000,
@@ -253,19 +259,22 @@ void main() {
       'AddExpenseDialog previews live salary impact and shows warning',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Configure fixed daily salary of P500
-        await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-          const SettingsCompanion(
-            salaryMode: Value('fixed'),
-            fixedDailySalaryCentavos: Value(50000),
-          ),
-        );
+        await db
+            .update(db.settings)
+            .write(
+              const SettingsCompanion(
+                salaryMode: Value('fixed'),
+                fixedDailySalaryCentavos: Value(50000),
+              ),
+            );
 
         // Add a sale with gross profit = P300
-        final saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: now,
                 exactTotalCentavos: 40000,
@@ -278,8 +287,8 @@ void main() {
             .into(db.saleItems)
             .insert(
               SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: 1,
+                saleId: sale.id,
+                productId: cardava.id,
                 productNameSnapshot: 'Lakatan',
                 grams: 1000,
                 pricePerKgCentavos: 40000,
@@ -329,19 +338,22 @@ void main() {
       'displays daily salary tracker and warns when expenses reduce fixed salary',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Configure fixed daily salary of P500 (50,000 centavos)
-        await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-          const SettingsCompanion(
-            salaryMode: Value('fixed'),
-            fixedDailySalaryCentavos: Value(50000),
-          ),
-        );
+        await db
+            .update(db.settings)
+            .write(
+              const SettingsCompanion(
+                salaryMode: Value('fixed'),
+                fixedDailySalaryCentavos: Value(50000),
+              ),
+            );
 
         // Add a sale with charged = P600 (60,000 centavos), capital = P200 (20,000 centavos) -> gross profit = P400 (40,000 centavos)
-        final saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: now,
                 exactTotalCentavos: 60000,
@@ -354,8 +366,8 @@ void main() {
             .into(db.saleItems)
             .insert(
               SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: 1,
+                saleId: sale.id,
+                productId: cardava.id,
                 productNameSnapshot: 'Lakatan',
                 grams: 2000,
                 pricePerKgCentavos: 30000,
@@ -396,19 +408,22 @@ void main() {
       tester,
     ) async {
       final now = DateTime.now();
+      final cardava = (await db.getAllActiveProducts()).first;
 
       // Configure fixed daily salary of P500
-      await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-        const SettingsCompanion(
-          salaryMode: Value('fixed'),
-          fixedDailySalaryCentavos: Value(50000),
-        ),
-      );
+      await db
+          .update(db.settings)
+          .write(
+            const SettingsCompanion(
+              salaryMode: Value('fixed'),
+              fixedDailySalaryCentavos: Value(50000),
+            ),
+          );
 
       // Add a sale with gross profit = P100 (charged 200, capital 100)
-      final saleId = await db
+      final sale = await db
           .into(db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: now,
               exactTotalCentavos: 20000,
@@ -421,8 +436,8 @@ void main() {
           .into(db.saleItems)
           .insert(
             SaleItemsCompanion.insert(
-              saleId: saleId,
-              productId: 1,
+              saleId: sale.id,
+              productId: cardava.id,
               productNameSnapshot: 'Lakatan',
               grams: 1000,
               pricePerKgCentavos: 20000,
@@ -458,19 +473,22 @@ void main() {
       'AddExpenseDialog previews live salary impact and shows warning',
       (tester) async {
         final now = DateTime.now();
+        final cardava = (await db.getAllActiveProducts()).first;
 
         // Configure fixed daily salary of P500
-        await (db.update(db.settings)..where((s) => s.id.equals(1))).write(
-          const SettingsCompanion(
-            salaryMode: Value('fixed'),
-            fixedDailySalaryCentavos: Value(50000),
-          ),
-        );
+        await db
+            .update(db.settings)
+            .write(
+              const SettingsCompanion(
+                salaryMode: Value('fixed'),
+                fixedDailySalaryCentavos: Value(50000),
+              ),
+            );
 
         // Add a sale with gross profit = P300
-        final saleId = await db
+        final sale = await db
             .into(db.sales)
-            .insert(
+            .insertReturning(
               SalesCompanion.insert(
                 createdAt: now,
                 exactTotalCentavos: 40000,
@@ -483,8 +501,8 @@ void main() {
             .into(db.saleItems)
             .insert(
               SaleItemsCompanion.insert(
-                saleId: saleId,
-                productId: 1,
+                saleId: sale.id,
+                productId: cardava.id,
                 productNameSnapshot: 'Lakatan',
                 grams: 1000,
                 pricePerKgCentavos: 40000,

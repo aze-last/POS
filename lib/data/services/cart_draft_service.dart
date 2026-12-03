@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 /// Serializable representation of a cart item in local draft storage.
 class DraftCartItem {
   final String id;
-  final int productId;
+  final String productId;
   final String productName;
   final int grams;
   final int pricePerKgCentavos;
@@ -33,7 +33,7 @@ class DraftCartItem {
 
   factory DraftCartItem.fromJson(Map<String, dynamic> json) => DraftCartItem(
     id: json['id'] as String,
-    productId: json['productId'] as int,
+    productId: json['productId'].toString(),
     productName: json['productName'] as String,
     grams: json['grams'] as int,
     pricePerKgCentavos: json['pricePerKgCentavos'] as int,

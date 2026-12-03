@@ -49,7 +49,7 @@ final isDayLockedProvider = FutureProvider.family<bool, DateTime>((
 
 /// Stream of audit edits for a specific sale.
 final saleEditsProvider = StreamProvider.autoDispose
-    .family<List<SaleEdit>, int>((ref, saleId) {
+    .family<List<SaleEdit>, String>((ref, saleId) {
       final repo = ref.watch(saleRepositoryProvider);
       return repo.watchSaleEdits(saleId);
     });

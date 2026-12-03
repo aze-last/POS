@@ -32,7 +32,7 @@ class _AddExpenseDialogState extends ConsumerState<AddExpenseDialog> {
   final _noteController = TextEditingController();
 
   // Spoilage fields
-  int? _selectedProductId;
+  String? _selectedProductId;
   final _kgController = TextEditingController();
   final _gController = TextEditingController();
 
@@ -171,7 +171,7 @@ class _AddExpenseDialogState extends ConsumerState<AddExpenseDialog> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        DropdownButtonFormField<int>(
+                        DropdownButtonFormField<String>(
                           initialValue: _selectedProductId,
                           isExpanded: true,
                           decoration: const InputDecoration(

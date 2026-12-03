@@ -143,5 +143,87 @@ void main() {
         await cleanUpWidget(tester);
       },
     );
+
+    testWidgets(
+      'adds supplier variety batch via Total Paid mode and auto-records Restock Capital',
+      (tester) async {
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Add Variety Batch'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byKey(const Key('batch_kg_field')), '20');
+        await tester.tap(find.text('Total Paid'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('batch_cost_field')),
+          '320',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('P16.00/kg'), findsWidgets);
+
+        await tester.tap(find.text('Save Batch'));
+        await tester.pumpAndSettle();
+
+        // Auto-created Restock Purchase of P320.00 appears in Restock Recovery & Ledger
+        expect(find.text('P320.00'), findsWidgets);
+
+        // Scroll down and edit the linked batch entry from Parents' Balance Ledger
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Edit Entry').first);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Edit Cardava Batch'), findsOneWidget);
+        await tester.tap(find.text('Total Paid'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('batch_cost_field')),
+          '360',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Update Batch'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('P360.00'), findsWidgets);
+
+        await cleanUpWidget(tester);
+      },
+    );
+
+    testWidgets('edits a manual restock purchase entry from ledger', (
+      tester,
+    ) async {
+      await restockRepo.addRestockPurchase(
+        date: DateTime.now(),
+        amountCentavos: 250000,
+        note: 'Initial truck',
+      );
+
+      await tester.pumpWidget(buildTestWidget());
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Edit Entry'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit Restock Purchase'), findsOneWidget);
+      await tester.tap(find.text('P5000'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Changes'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('P5,000.00'), findsWidgets);
+
+      await cleanUpWidget(tester);
+    });
   });
 }

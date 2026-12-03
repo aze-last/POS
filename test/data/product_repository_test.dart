@@ -172,9 +172,9 @@ void main() {
     test('capital changes never rewrite past sale snapshots', () async {
       final cardava = (await repository.getActiveProducts()).first;
 
-      final saleId = await db
+      final sale = await db
           .into(db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: DateTime(2026, 1, 10),
               exactTotalCentavos: 3250,
@@ -187,7 +187,7 @@ void main() {
           .into(db.saleItems)
           .insert(
             SaleItemsCompanion.insert(
-              saleId: saleId,
+              saleId: sale.id,
               productId: cardava.id,
               productNameSnapshot: cardava.name,
               grams: 1300,
@@ -261,34 +261,45 @@ void main() {
       );
     });
 
-    test('deleteProduct permanently removes an unused product', () async {
-      final active = await repository.getActiveProducts();
-      final lube = active.firstWhere((p) => p.name == 'Lube');
+    test(
+      'deleteProduct soft-deletes an unused product with tombstone and outbox',
+      () async {
+        final active = await repository.getActiveProducts();
+        final lube = active.firstWhere((p) => p.name == 'Lube');
 
-      final permanentlyDeleted = await repository.deleteProduct(lube.id);
-      expect(permanentlyDeleted, isTrue);
+        final softDeleted = await repository.deleteProduct(lube.id);
+        expect(softDeleted, isTrue);
 
-      final updatedActive = await repository.getActiveProducts();
-      expect(updatedActive.any((p) => p.id == lube.id), isFalse);
+        final updatedActive = await repository.getActiveProducts();
+        expect(updatedActive.any((p) => p.id == lube.id), isFalse);
 
-      final archived = await repository.getArchivedProducts();
-      expect(archived.any((p) => p.id == lube.id), isFalse);
+        final archived = await repository.getArchivedProducts();
+        expect(archived.any((p) => p.id == lube.id), isFalse);
 
-      // Verify row in products table is truly gone
-      final inDb = await (db.select(
-        db.products,
-      )..where((p) => p.id.equals(lube.id))).get();
-      expect(inDb, isEmpty);
-    });
+        expect(await repository.getProductById(lube.id), isNull);
+
+        // Tombstone row stays in products with deletedAt != null and outbox delete enqueued
+        final inDb = await (db.select(
+          db.products,
+        )..where((p) => p.id.equals(lube.id))).getSingle();
+        expect(inDb.deletedAt, isNotNull);
+
+        final outbox = await db.select(db.outboxItems).get();
+        expect(
+          outbox.any((o) => o.entityId == lube.id && o.op == 'delete'),
+          isTrue,
+        );
+      },
+    );
 
     test('deleteProduct soft-archives a product with existing sales', () async {
       final active = await repository.getActiveProducts();
       final cardava = active.firstWhere((p) => p.name == 'Cardava');
 
       // Create a sale referencing cardava
-      final saleId = await db
+      final sale = await db
           .into(db.sales)
-          .insert(
+          .insertReturning(
             SalesCompanion.insert(
               createdAt: DateTime(2026, 1, 10),
               exactTotalCentavos: 3250,
@@ -301,7 +312,7 @@ void main() {
           .into(db.saleItems)
           .insert(
             SaleItemsCompanion.insert(
-              saleId: saleId,
+              saleId: sale.id,
               productId: cardava.id,
               productNameSnapshot: cardava.name,
               grams: 1300,

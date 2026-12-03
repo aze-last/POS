@@ -90,11 +90,7 @@ fi
 
 # 7. Build signed release APK
 echo "Building release APK..."
-if [ -f ".env" ]; then
-    flutter build apk --release --dart-define-from-file=.env
-else
-    flutter build apk --release
-fi
+flutter build apk --release
 
 # 8. Prepare releases directory
 mkdir -p releases

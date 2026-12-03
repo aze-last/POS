@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/database/app_database.dart';
 import '../../../domain/utils/formatters.dart';
 import '../../providers/product_providers.dart';
+import '../../providers/stock_batch_providers.dart';
 import '../../providers/sync_providers.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/product_image_widget.dart';
 import 'capital_history_sheet.dart';
 import 'product_form_dialog.dart';
+import 'stock_batches_sheet.dart';
 
 /// Full CRUD Product Management Screen for Banana POS.
 ///
@@ -281,6 +283,8 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
   }
 
   Widget _buildActiveList(AsyncValue<List<Product>> activeAsync) {
+    final stockByProduct =
+        ref.watch(activeStockByProductProvider).value ?? const {};
     return activeAsync.when(
       data: (products) {
         if (products.isEmpty) {
@@ -306,6 +310,7 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
           },
           itemBuilder: (context, index) {
             final product = products[index];
+            final stockSummary = stockByProduct[product.id];
             return Card(
               key: ValueKey(product.id),
               margin: const EdgeInsets.only(bottom: 10),
@@ -388,10 +393,31 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
                                 ),
                               ],
                             ),
+                            if (stockSummary != null &&
+                                stockSummary.totalRemainingGrams > 0) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Stock: ${formatWeight(stockSummary.totalRemainingGrams)} (${stockSummary.activeBatchCount} ${stockSummary.activeBatchCount == 1 ? 'batch' : 'batches'})',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.accentGreen,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
-                      // Action buttons: History & Archive
+                      // Action buttons: Batches, History & Archive
+                      IconButton(
+                        icon: const Icon(
+                          Icons.layers_outlined,
+                          color: AppTheme.primaryDark,
+                        ),
+                        tooltip: 'Stock Batches',
+                        onPressed: () =>
+                            StockBatchesSheet.show(context, product),
+                      ),
                       IconButton(
                         icon: const Icon(
                           Icons.history,

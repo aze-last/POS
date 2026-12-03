@@ -38,15 +38,15 @@ void main() {
 
       final expenses = await repository.getExpensesForDay(today);
       expect(expenses.length, 2);
-      // Newest first (descending id)
-      expect(expenses[0].id, id2);
-      expect(expenses[0].type, 'other');
-      expect(expenses[0].amountCentavos, 5000);
+      expect(expenses.map((e) => e.id).toSet(), equals({id1, id2}));
+      final otherExp = expenses.firstWhere((e) => e.id == id2);
+      expect(otherExp.type, 'other');
+      expect(otherExp.amountCentavos, 5000);
 
-      expect(expenses[1].id, id1);
-      expect(expenses[1].type, 'transport');
-      expect(expenses[1].amountCentavos, 15000);
-      expect(expenses[1].note, 'Jeepney fare to market');
+      final transportExp = expenses.firstWhere((e) => e.id == id1);
+      expect(transportExp.type, 'transport');
+      expect(transportExp.amountCentavos, 15000);
+      expect(transportExp.note, 'Jeepney fare to market');
     });
 
     test(
@@ -75,10 +75,11 @@ void main() {
     test(
       'adds spoilage expense with snapshotted capital per kg and computed loss',
       () async {
+        final cardava = (await db.getAllActiveProducts()).first;
         // 1500 g @ P18.00/kg capital = round_half_up(1800 * 1500 / 1000) = 2700 centavos
         final id = await repository.addSpoilageExpense(
           date: today,
-          productId: 1, // Cardava
+          productId: cardava.id, // Cardava
           grams: 1500,
           capitalPerKgCentavos: 1800,
           note: 'Overripe bruising',
@@ -89,7 +90,7 @@ void main() {
         final spoilage = expenses.first;
         expect(spoilage.id, id);
         expect(spoilage.type, 'spoilage');
-        expect(spoilage.productId, 1);
+        expect(spoilage.productId, cardava.id);
         expect(spoilage.grams, 1500);
         expect(spoilage.capitalPerKgCentavos, 1800);
         expect(spoilage.amountCentavos, 2700);
@@ -100,10 +101,11 @@ void main() {
     test(
       'aggregates daily expenses separating spoilage and other expenses',
       () async {
+        final cardava = (await db.getAllActiveProducts()).first;
         // Spoilage: 2700 centavos
         await repository.addSpoilageExpense(
           date: today,
-          productId: 1,
+          productId: cardava.id,
           grams: 1500,
           capitalPerKgCentavos: 1800,
         );

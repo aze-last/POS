@@ -198,7 +198,7 @@ final dailySummaryStateProvider = StreamProvider.autoDispose
         final settings =
             settingsAsync.value ??
             const Setting(
-              id: 1,
+              id: 'default-settings',
               salaryMode: 'percent',
               salaryPercentBasisPoints: 3000,
               fixedDailySalaryCentavos: 0,
@@ -336,7 +336,7 @@ final weeklySummaryStateProvider = StreamProvider.autoDispose
             final settings =
                 settingsAsync.value ??
                 const Setting(
-                  id: 1,
+                  id: 'default-settings',
                   salaryMode: 'percent',
                   salaryPercentBasisPoints: 3000,
                   fixedDailySalaryCentavos: 0,

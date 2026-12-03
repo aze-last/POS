@@ -38,7 +38,7 @@ class CartSheet extends ConsumerStatefulWidget {
             duration: const Duration(seconds: 5),
             backgroundColor: AppTheme.accentGreen,
             content: Text(
-              'Sale #${result.sale.id} complete · Change: ${formatMoney(result.sale.changeCentavos)}',
+              'Sale #${formatShortId(result.sale.id)} complete · Change: ${formatMoney(result.sale.changeCentavos)}',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             action: SnackBarAction(
