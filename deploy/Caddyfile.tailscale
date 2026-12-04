@@ -1,0 +1,80 @@
+# Banana POS sync API - Caddy v2 for Tailscale
+#
+# Hostname : banana-pos.tail1234.ts.net   (replace with your tailnet FQDN)
+# App root : /var/www/banana-pos-api      (Laravel; document root is public/)
+# PHP      : 8.3-FPM over /run/php/php8.3-fpm.sock
+# TLS      : certificate files issued by `tailscale cert` (public Let's Encrypt)
+#
+# Differences from deploy/Caddyfile:
+#   - no ACME email or HTTP-01 challenge: Tailscale issues the certificate
+#   - `tls` points at certificate files under /etc/caddy/tls/
+#   - the dotfile guard blocks every dotfile (no ACME exception needed)
+#
+# Install (full runbook in deploy/README.md, Appendix A):
+#   sudo install -d -o caddy -g caddy -m 750 /etc/caddy/tls
+#   sudo tailscale cert \
+#     --cert-file /etc/caddy/tls/pos.crt \
+#     --key-file  /etc/caddy/tls/pos.key \
+#     --min-validity=720h \
+#     banana-pos.tail1234.ts.net
+#   sudo chown caddy:caddy /etc/caddy/tls/pos.crt /etc/caddy/tls/pos.key
+#   sudo chmod 600 /etc/caddy/tls/pos.key
+#   sudo chmod 644 /etc/caddy/tls/pos.crt
+#   sudo cp /tmp/Caddyfile.tailscale /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   sudo systemctl reload caddy
+#
+# Certificates are NOT renewed automatically. Install the weekly job in
+# README Appendix A; it renews when less than 30 days remain and reloads Caddy.
+#
+# Caddy binds :443 on every interface. If the server has a public IP, restrict
+# 443 to tailscale0 with the firewall rules in README Appendix A.
+
+https://banana-pos.tail1234.ts.net {
+	tls /etc/caddy/tls/pos.crt /etc/caddy/tls/pos.key
+
+	root * /var/www/banana-pos-api/public
+
+	# Defence in depth: never serve dotfiles at any depth. No ACME exception
+	# is needed because Tailscale issues the certificate, not Caddy.
+	@hidden path_regexp (^|/)\.
+	respond @hidden 404
+
+	# Product photos are compact JPEGs. Cap the total body before it reaches
+	# PHP; PHP's post_max_size is 13M and upload_max_filesize 12M.
+	request_body {
+		max_size 13MB
+	}
+
+	# Compress JSON and text responses. JPEG downloads pass through untouched.
+	encode zstd gzip
+
+	# Security headers for a JSON-only API.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-site"
+		-Server
+		-X-Powered-By
+	}
+
+	# Sync responses contain per-user business data; keep them out of caches.
+	@api path /api/*
+	header @api Cache-Control "no-store"
+
+	# Laravel front controller. php_fastcgi handles PHP execution and
+	# front-controller rewrites; file_server serves existing static files.
+	php_fastcgi unix//run/php/php8.3-fpm.sock
+	file_server
+
+	# JSON access log, rotated at 10 MiB, five files kept.
+	log {
+		output file /var/log/caddy/pos-api.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+		format json
+	}
+}

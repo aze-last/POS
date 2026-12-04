@@ -1,0 +1,78 @@
+# Banana POS sync API - Caddy v2
+#
+# Hostname : pos-api.yourdomain.com   (replace with your real domain)
+# App root : /var/www/banana-pos-api  (Laravel; document root is public/)
+# PHP      : 8.3-FPM over /run/php/php8.3-fpm.sock
+#
+# Install (full runbook in deploy/README.md):
+#   sudo cp /tmp/Caddyfile /etc/caddy/Caddyfile
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+#   sudo systemctl reload caddy
+#
+# Caddy obtains and renews the TLS certificate automatically. DNS for the
+# hostname must point at this server, and ports 80/443 must be reachable.
+# Caddy 2.7+ recommended (correct 413 handling for oversized bodies).
+{
+	# Replace with a real address; used for ACME/Let's Encrypt notices.
+	email ops@yourdomain.com
+
+	# Uncomment ONLY when Caddy sits behind Cloudflare or another trusted
+	# reverse proxy. Do not enable this when phones connect to Caddy directly,
+	# otherwise clients can spoof their source IP via headers.
+	#servers {
+	#	trusted_proxies static private_ranges
+	#	client_ip_headers CF-Connecting-IP X-Forwarded-For
+	#}
+}
+
+pos-api.yourdomain.com {
+	root * /var/www/banana-pos-api/public
+
+	# Defence in depth: never serve dotfiles at any depth. Laravel's public/
+	# root should not contain .env, .git, or other dotfiles, but reject them
+	# regardless. Keep the ACME HTTP-01 challenge reachable so certificate
+	# issuance is never blocked.
+	@hidden {
+		path_regexp (^|/)\.
+		not path /.well-known/acme-challenge/*
+	}
+	respond @hidden 404
+
+	# Product photos are compact JPEGs. Cap the total body before it reaches
+	# PHP; PHP's post_max_size is 13M and upload_max_filesize 12M.
+	request_body {
+		max_size 13MB
+	}
+
+	# Compress JSON and text responses. JPEG downloads pass through untouched.
+	encode zstd gzip
+
+	# Security headers for a JSON-only API.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Cross-Origin-Resource-Policy "same-site"
+		-Server
+		-X-Powered-By
+	}
+
+	# Sync responses contain per-user business data; keep them out of caches.
+	@api path /api/*
+	header @api Cache-Control "no-store"
+
+	# Laravel front controller. php_fastcgi handles PHP execution and
+	# front-controller rewrites; file_server serves existing static files.
+	php_fastcgi unix//run/php/php8.3-fpm.sock
+	file_server
+
+	# JSON access log, rotated at 10 MiB, five files kept.
+	log {
+		output file /var/log/caddy/pos-api.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+		format json
+	}
+}
