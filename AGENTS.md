@@ -13,6 +13,7 @@ Read `spec.md` first. `spec.md` is the source of truth; update it before changin
 - `lib/presentation/`: Screens, widgets, Riverpod providers (`lib/presentation/providers/`).
 - `lib/config/update_config.dart`: Single source of truth for GitHub coordinates (`githubOwner`, `githubRepo`).
 - `lib/data/services/sync_config_service.dart` & `laravel_api_client.dart` (Step 9 target): Runtime-configurable API base URL (`shared_preferences`), Android Keystore-backed Sanctum Bearer token (`flutter_secure_storage`), device UUID, and `server_instance_id`. Zero compile-time API/DB secrets.
+- `backend/`: The Step 9 Laravel 13 + MySQL sync API (Sanctum tokens, `/api/v1` routes matching `laravel_api_client.dart`). See `backend/AGENTS.md` for its wire contract, architecture, and test rules (`cd backend && php artisan test`).
 
 ## 4. Hard Invariants
 - Money is integer centavos; weight is integer grams. Zero `double`/`float` for money or weight.
@@ -97,6 +98,8 @@ Read `spec.md` first. `spec.md` is the source of truth; update it before changin
 - 2026-11-17: Multi-device product photo syncing enabled: photos are serialized as compact base64 JPEG in cloud sync, decoded and cached into local storage on receiving devices for 100% offline access.
 - 2026-11-19: Added 7-day Monday–Sunday Weekly Summary and Parents' Balance weekly overview card, displaying total amount to parents, weekly salary, and day-by-day settlement breakdown.
 - 2026-12-03: Replaced Step 9 Supabase sync target with a self-hosted Laravel REST API backed by MySQL (`spec.md` §1, §4, §7.3): true UUID primary keys, transactional `outbox_items` with `client_mutation_id` idempotency, per-user Sanctum token auth in `flutter_secure_storage`, runtime-configurable API base URL, soft-delete tombstones, LWW + append-only conflict rules, monotonic `server_seq` cursor for 10pm–8am offline resilience, and full empty-server re-upload with server-assigned `user_id` ownership.
+- 2026-12-04: Implemented the Step 9 backend at `backend/` (Laravel 13): all eight `/api/v1` routes, strict `EntitySchema` payload contract, `(user_id, client_mutation_id)` idempotent push with byte-identical ack replay, append-only union merge for `sale_edits`/`capital_history`, LWW + device tie-breaker, database-stored `server_instance_id` (`server_meta`; no env var), conservative locked-day guard (only post-lock modifications rejected), change-feed product image re-broadcast, and 68 passing tests. Deployment configs in `deploy/`.
+- 2026-12-04: Hosting decision: **Tailscale** (personal use, no domain budget). `deploy/Caddyfile.tailscale` + README Appendix A are the production path; the public-domain Caddyfile remains a fallback.
 
 ## 11. Multi-Device Laravel + MySQL Sync Design Notes (Step 9)
 - `sale_edits` and `capital_history` are immutable, append-only tables (UUID PKs) merged by union—never overwritten or deleted.
