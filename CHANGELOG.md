@@ -1,3 +1,7 @@
+## [v1.0.9] - 2026-12-04
+
+Fresh installer shipping the Laravel multi-device cloud sync UI for the new self-hosted sync server (https://shifu.tailf94438.ts.net)
+
 ## [v1.0.8] - 2026-12-03
 
 Focus app on Gains vs Capital tracking (Sold Capital vs Gain and Restock Capital Recovery), collapse Parents Payout & Salary sections, and add quick daily Gain vs Capital summaries to POS and Sales History.
