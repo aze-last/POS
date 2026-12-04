@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-04
 **Phase:** Step 9 backend IMPLEMENTED (`backend/`, 68 tests green) - **server LIVE at `https://shifu.tailf94438.ts.net`** (Windows laptop + Tailscale); remaining: phone setup + 2-device test
 **Current decision:** hosting = **Tailscale on the user's Windows laptop** (chosen 2026-12-04: personal use, no domain budget)
-**Repo state:** `backend/` and `deploy/` are untracked; nothing has been committed.
+**Repo state:** backend, deploy, and the v1.0.9 release bump are committed and pushed; GitHub Release `v1.0.9` published with APK + SHA-256.
 
 > Read this first when picking up the conversation. It records what was built,
 > what was decided, the exact client contract, and the Tailscale path currently
