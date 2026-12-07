@@ -151,8 +151,32 @@ class CartNotifier extends Notifier<CartState> {
     _draftService.saveDraft(lines.map((l) => l.toJson()).toList());
   }
 
+  /// Adds a weighed line to the cart, merging it into an existing line for
+  /// the same product at the same price and capital snapshot, so repeated
+  /// weigh-ins of one variety show as a single combined line
+  /// (e.g. Cardava 33kg + Cardava 33kg -> Cardava 66kg).
+  ///
+  /// A different price or capital means a different deal and stays a
+  /// separate line so per-line pricing and capital snapshots stay exact.
   void addLine(CartLine line) {
-    final updated = [...state.lines, line];
+    final existingIndex = state.lines.indexWhere(
+      (l) =>
+          l.productId == line.productId &&
+          l.pricePerKgCentavos == line.pricePerKgCentavos &&
+          l.capitalPerKgCentavos == line.capitalPerKgCentavos,
+    );
+
+    final List<CartLine> updated;
+    if (existingIndex >= 0) {
+      final existing = state.lines[existingIndex];
+      final merged = existing.copyWith(
+        weight: Weight.fromGrams(existing.weight.grams + line.weight.grams),
+      );
+      updated = [...state.lines]..[existingIndex] = merged;
+    } else {
+      updated = [...state.lines, line];
+    }
+
     state = state.copyWith(lines: updated);
     _persistDraft(updated);
   }
