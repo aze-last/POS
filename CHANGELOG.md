@@ -1,3 +1,7 @@
+## [v1.0.10] - 2026-12-07
+
+Cart now merges repeated weigh-ins of the same product into one combined line (e.g. Cardava 33kg + 33kg = 66kg). Different prices stay as separate lines.
+
 ## [v1.0.9] - 2026-12-04
 
 Fresh installer shipping the Laravel multi-device cloud sync UI for the new self-hosted sync server (https://shifu.tailf94438.ts.net)
